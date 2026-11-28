@@ -1,219 +1,184 @@
 import { StyleSheet } from "react-native";
+import { MD3DarkTheme, MD3LightTheme, useTheme, type MD3Theme } from "react-native-paper";
+import type { M3Scheme } from "../modules/sidebar";
 
-export function makeColors(scheme: 'light' | 'dark') {
-  const dark = scheme === "dark";
+/**
+ * Static M3 baseline (purple) schemes, used before the native dynamic palette loads and on
+ * Android < 12 where Material You isn't available.
+ */
+export const BASELINE: Record<"light" | "dark", M3Scheme> = {
+  light: {
+    primary: "#6750A4", onPrimary: "#FFFFFF",
+    primaryContainer: "#EADDFF", onPrimaryContainer: "#21005D",
+    secondary: "#625B71", onSecondary: "#FFFFFF",
+    secondaryContainer: "#E8DEF8", onSecondaryContainer: "#1D192B",
+    tertiary: "#7D5260", onTertiary: "#FFFFFF",
+    tertiaryContainer: "#FFD8E4", onTertiaryContainer: "#31111D",
+    error: "#B3261E", onError: "#FFFFFF",
+    errorContainer: "#F9DEDC", onErrorContainer: "#410E0B",
+    background: "#FEF7FF", onBackground: "#1D1B20",
+    surface: "#FEF7FF", onSurface: "#1D1B20",
+    surfaceVariant: "#E7E0EC", onSurfaceVariant: "#49454F",
+    surfaceContainerLowest: "#FFFFFF", surfaceContainerLow: "#F7F2FA",
+    surfaceContainer: "#F3EDF7", surfaceContainerHigh: "#ECE6F0", surfaceContainerHighest: "#E6E0E9",
+    inverseSurface: "#322F35", inverseOnSurface: "#F5EFF7", inversePrimary: "#D0BCFF",
+    outline: "#79747E", outlineVariant: "#CAC4D0",
+  },
+  dark: {
+    primary: "#D0BCFF", onPrimary: "#381E72",
+    primaryContainer: "#4F378B", onPrimaryContainer: "#EADDFF",
+    secondary: "#CCC2DC", onSecondary: "#332D41",
+    secondaryContainer: "#4A4458", onSecondaryContainer: "#E8DEF8",
+    tertiary: "#EFB8C8", onTertiary: "#492532",
+    tertiaryContainer: "#633B48", onTertiaryContainer: "#FFD8E4",
+    error: "#F2B8B5", onError: "#601410",
+    errorContainer: "#8C1D18", onErrorContainer: "#F9DEDC",
+    background: "#141218", onBackground: "#E6E0E9",
+    surface: "#141218", onSurface: "#E6E0E9",
+    surfaceVariant: "#49454F", onSurfaceVariant: "#CAC4D0",
+    surfaceContainerLowest: "#0F0D13", surfaceContainerLow: "#1D1B20",
+    surfaceContainer: "#211F26", surfaceContainerHigh: "#2B2930", surfaceContainerHighest: "#36343B",
+    inverseSurface: "#E6E0E9", inverseOnSurface: "#322F35", inversePrimary: "#6750A4",
+    outline: "#938F99", outlineVariant: "#49454F",
+  },
+};
+
+export type AppPaperColors = MD3Theme["colors"] & {
+  surfaceContainerLowest: string;
+  surfaceContainerLow: string;
+  surfaceContainer: string;
+  surfaceContainerHigh: string;
+  surfaceContainerHighest: string;
+};
+export type AppPaperTheme = Omit<MD3Theme, "colors"> & { colors: AppPaperColors };
+
+function withAlpha(hex: string, alpha: number) {
+  const a = Math.round(alpha * 255).toString(16).padStart(2, "0");
+  return `${hex}${a}`;
+}
+
+/** Builds a react-native-paper MD3 theme from a scheme of M3 color roles. */
+export function makePaperTheme(scheme: "light" | "dark", roles: M3Scheme): AppPaperTheme {
+  const base = scheme === "dark" ? MD3DarkTheme : MD3LightTheme;
   return {
-    bg: dark ? "#141218" : "#FFFBFE",
-    surfaceContainer: dark ? "#211F26" : "#F3EFF7",
-    surfaceContainerHigh: dark ? "#2B2930" : "#EDE8F2",
-    card: dark ? "#211F26" : "#F3EFF7",
-    primary: dark ? "#D0BCFF" : "#6750A4",
-    onPrimary: dark ? "#381E72" : "#FFFFFF",
-    primaryContainer: dark ? "#4F378B" : "#EADDFF",
-    onPrimaryContainer: dark ? "#EADDFF" : "#21005D",
-    secondaryContainer: dark ? "#4A4458" : "#E8DEF8",
-    onSecondaryContainer: dark ? "#E8DEF8" : "#1D192B",
-    text: dark ? "#E6E1E5" : "#1C1B1F",
-    subtext: dark ? "#CAC4D0" : "#49454F",
-    outline: dark ? "#938F99" : "#79747E",
-    separator: dark ? "#49454F" : "#CAC4D0",
-    tint: dark ? "#D0BCFF" : "#6750A4",
-    errorContainer: dark ? "#8C1D18" : "#F9DEDC",
-    onErrorContainer: dark ? "#F2B8B5" : "#410E0B",
+    ...base,
+    colors: {
+      ...base.colors,
+      ...roles,
+      surfaceDisabled: withAlpha(roles.onSurface, 0.12),
+      onSurfaceDisabled: withAlpha(roles.onSurface, 0.38),
+      backdrop: withAlpha(roles.inverseSurface, 0.4),
+      // Paper models M3 tonal surfaces as elevation levels; map them onto the
+      // surface-container roles so components match the native overlay.
+      elevation: {
+        level0: "transparent",
+        level1: roles.surfaceContainerLow,
+        level2: roles.surfaceContainer,
+        level3: roles.surfaceContainerHigh,
+        level4: roles.surfaceContainerHigh,
+        level5: roles.surfaceContainerHighest,
+      },
+    },
   };
 }
 
-export type AppColors = ReturnType<typeof makeColors>;
+export const useAppPaperTheme = () => useTheme<AppPaperTheme>();
 
+export type AppColors = AppPaperColors;
+
+/** Layout styles for the custom (non-Paper) views; colors come from the Paper theme. */
 export function makeStyles(colors: AppColors) {
   return StyleSheet.create({
-    root: { flex: 1, backgroundColor: colors.bg },
+    root: { flex: 1, backgroundColor: colors.surface },
 
     serviceCard: {
       flexDirection: "row",
       alignItems: "center",
-      backgroundColor: colors.surfaceContainerHigh,
-      borderRadius: 20,
-      paddingHorizontal: 20,
-      paddingVertical: 18,
-      margin: 16,
+      backgroundColor: colors.primaryContainer,
+      borderRadius: 28,
+      paddingHorizontal: 24,
+      paddingVertical: 20,
+      marginHorizontal: 16,
+      marginTop: 8,
       marginBottom: 8,
+      gap: 16,
     },
 
     scroll: { flex: 1 },
-    scrollContent: { padding: 16, paddingBottom: 32 },
+    scrollContent: { padding: 16, paddingBottom: 32, gap: 16 },
 
-    section: { backgroundColor: colors.surfaceContainer, borderRadius: 16, overflow: "hidden" },
-    sectionTitle: {
-      fontSize: 13, fontWeight: "600", color: colors.primary,
-      marginHorizontal: 20, marginTop: 16, marginBottom: 4, letterSpacing: 0.3,
+    // M3 list container (grouped list on surfaceContainer, large shape)
+    section: { backgroundColor: colors.surfaceContainer, borderRadius: 28, overflow: "hidden", paddingVertical: 4 },
+    sectionTitle: { color: colors.primary, marginHorizontal: 24, marginTop: 16, marginBottom: 4 },
+    divider: { marginHorizontal: 16, backgroundColor: colors.outlineVariant },
+
+    settingRow: {
+      flexDirection: "row", alignItems: "center",
+      paddingHorizontal: 24, paddingVertical: 12, gap: 16,
     },
-    separator: { height: StyleSheet.hairlineWidth, backgroundColor: colors.separator, marginLeft: 72 },
+    settingLabel: { color: colors.onSurface, width: 80 },
 
     controlStrip: { paddingHorizontal: 12, paddingVertical: 12, gap: 16 },
     controlCell: { alignItems: "center", width: 64 },
     controlCellActive: { opacity: 0.8 },
     controlIconCircle: {
-      width: 52, height: 52, borderRadius: 26,
+      width: 56, height: 56, borderRadius: 16,
       backgroundColor: colors.primaryContainer,
       alignItems: "center", justifyContent: "center",
       position: "relative",
     },
-    controlIconCircleOff: { backgroundColor: colors.surfaceContainerHigh },
-    controlCellLabel: {
-      fontSize: 11, color: colors.text, textAlign: "center",
-      marginTop: 6, lineHeight: 14,
-    },
+    controlIconCircleOff: { backgroundColor: colors.surfaceContainerHighest },
+    controlCellLabel: { color: colors.onSurface, textAlign: "center", marginTop: 6 },
     controlGrid: {
       flexDirection: "row", flexWrap: "wrap",
       paddingHorizontal: 12, paddingVertical: 12, paddingTop: 4,
     },
     controlGridCell: { width: "25%", alignItems: "center", paddingVertical: 10 },
 
-    row: {
-      flexDirection: "row", alignItems: "center",
-      paddingHorizontal: 20, paddingVertical: 16,
+    swatchRing: {
+      width: 36, height: 36, borderRadius: 18, borderWidth: 2,
+      justifyContent: "center", alignItems: "center",
     },
-    rowLabel: { fontSize: 16, color: colors.text },
-    rowSub: { fontSize: 13, color: colors.subtext, marginTop: 2 },
+    swatch: { width: 26, height: 26, borderRadius: 13, overflow: "hidden" },
 
-    settingRow: {
-      flexDirection: "row", alignItems: "center",
-      paddingHorizontal: 20, paddingVertical: 14, gap: 16,
-    },
-    settingLabel: { fontSize: 16, color: colors.text, width: 80 },
-
-    // M3 Segmented Button
-    segmented: {
-      flex: 1,
-      flexDirection: "row",
-      borderRadius: 20,
-      borderWidth: 1,
-      borderColor: colors.outline,
-      overflow: "hidden",
-    },
-    segBtn: { paddingHorizontal: 20, paddingVertical: 9, flex: 1, alignItems: "center" },
-    segBtnSm: { paddingHorizontal: 6, paddingVertical: 7, flex: 1, alignItems: "center" },
-    segBtnActive: { backgroundColor: colors.secondaryContainer },
-    segBtnText: { fontSize: 14, color: colors.outline, letterSpacing: 0.1 },
-    segBtnSmText: { fontSize: 12, color: colors.outline },
-    segBtnTextActive: { color: colors.onSecondaryContainer, fontWeight: "500" },
-
-    sliderWrap: { flex: 1, flexDirection: "row", alignItems: "center", gap: 6 },
-    sliderEdge: { fontSize: 12, color: colors.subtext },
-    sliderTrackWrap: { flex: 1, height: 44, justifyContent: "center" },
-    sliderTrackBg: {
-      position: "absolute", left: 0, right: 0,
-      height: 28, borderRadius: 14, backgroundColor: colors.separator,
-    },
-    sliderTrackFill: {
-      position: "absolute", left: 0,
-      height: 28, borderRadius: 14, backgroundColor: colors.primary,
-    },
-
-    permCount: {
-      fontSize: 13, color: colors.subtext, marginBottom: 12,
-      textAlign: "center", letterSpacing: 0.3,
-    },
-
-    // M3 Filled Button
-    saveBtn: {
-      margin: 16, backgroundColor: colors.primary,
-      borderRadius: 20, paddingVertical: 14, alignItems: "center",
-    },
-    openSettingsBtn: { marginTop: 8, flexDirection: "row", justifyContent: "center" },
-    saveBtnCompact: { margin: 10, paddingVertical: 12 },
-    saveBtnDisabled: { opacity: 0.38 },
-    saveBtnText: { color: colors.onPrimary, fontSize: 14, fontWeight: "500", letterSpacing: 0.1 },
-
-    // M3 Tonal Button
-    grantBtn: {
-      backgroundColor: colors.primaryContainer,
-      borderRadius: 20, paddingHorizontal: 16, paddingVertical: 9,
-    },
-    grantBtnText: { color: colors.onPrimaryContainer, fontSize: 14, fontWeight: "500" },
-
-    // M3 Error Banner
-    banner: {
-      backgroundColor: colors.errorContainer,
-      borderRadius: 16, padding: 16, gap: 8, margin: 16, marginBottom: 0,
-    },
-    bannerTitle: { fontSize: 14, fontWeight: "700", color: colors.onErrorContainer },
-    bannerBody: { fontSize: 13, color: colors.onErrorContainer, lineHeight: 20 },
-    bannerBtn: {
-      alignSelf: "flex-start", backgroundColor: colors.primary,
-      borderRadius: 20, paddingHorizontal: 16, paddingVertical: 10, marginTop: 4,
-    },
-    bannerBtnText: { color: colors.onPrimary, fontWeight: "500", fontSize: 14 },
+    permCount: { color: colors.onSurfaceVariant, textAlign: "center" },
 
     appsPane: { flex: 1, flexDirection: "row" },
     appsLeft: { flex: 6, paddingTop: 8 },
-    paneDiv: { width: StyleSheet.hairlineWidth, backgroundColor: colors.separator },
+    paneDiv: { width: StyleSheet.hairlineWidth, backgroundColor: colors.outlineVariant },
     appsRight: { flex: 4, paddingTop: 8 },
 
-    // M3 Search Bar
-    search: {
-      marginHorizontal: 8, marginBottom: 8,
-      paddingHorizontal: 16, paddingVertical: 12,
-      backgroundColor: colors.surfaceContainerHigh, borderRadius: 28,
-      fontSize: 14, color: colors.text,
-    },
+    search: { marginHorizontal: 8, marginBottom: 8 },
 
     appGrid: { paddingHorizontal: 4, paddingBottom: 16 },
     appCell: {
       flex: 1, alignItems: "center",
-      paddingVertical: 10, paddingHorizontal: 2,
+      paddingVertical: 10, paddingHorizontal: 2, borderRadius: 16,
     },
     appIconWrap: { position: "relative", width: 52, height: 52 },
     appIcon: { width: 52, height: 52, borderRadius: 12 },
     checkBadge: {
       position: "absolute", bottom: -2, right: -2,
-      width: 18, height: 18, borderRadius: 9,
+      width: 20, height: 20, borderRadius: 10,
       backgroundColor: colors.primary, alignItems: "center", justifyContent: "center",
+      borderWidth: 2, borderColor: colors.surfaceContainer,
     },
-    appCellName: {
-      fontSize: 10, color: colors.subtext, textAlign: "center",
-      marginTop: 4, lineHeight: 13,
-    },
+    appCellName: { color: colors.onSurfaceVariant, textAlign: "center", marginTop: 4 },
     appCellNameSelected: { color: colors.primary },
 
-    favHeader: {
-      fontSize: 11, fontWeight: "600", color: colors.subtext,
-      marginBottom: 6, marginHorizontal: 12, letterSpacing: 0.5,
-      textTransform: "uppercase",
-    },
-    favEmpty: {
-      fontSize: 13, color: colors.subtext,
-      marginHorizontal: 12, marginTop: 12, lineHeight: 18,
-    },
+    favHeader: { color: colors.primary, marginBottom: 6, marginHorizontal: 12 },
+    favEmpty: { color: colors.onSurfaceVariant, marginHorizontal: 12, marginTop: 12 },
     favRow: {
       flexDirection: "row", alignItems: "center",
       paddingHorizontal: 12, height: 64,
-      backgroundColor: colors.surfaceContainer, gap: 12,
+      backgroundColor: colors.surface, gap: 12,
     },
-    favRowActive: { backgroundColor: colors.surfaceContainerHigh },
+    favRowActive: { backgroundColor: colors.surfaceContainerHigh, borderRadius: 16 },
     favIcon: { width: 40, height: 40, borderRadius: 10 },
-    iconPlaceholder: { backgroundColor: colors.separator },
-    favName: { flex: 1, fontSize: 13, color: colors.text },
-    dragHandle: { width: 28, height: 28, alignItems: "center", justifyContent: "center" },
-
-    // M3 Navigation Bar
-    tabBar: {
-      flexDirection: "row",
-      backgroundColor: colors.surfaceContainer,
-      paddingBottom: 14,
-      paddingTop: 8,
-    },
-    tabItem: { flex: 1, alignItems: "center" },
-    navIndicator: {
-      width: 72, height: 52, borderRadius: 26,
-      backgroundColor: 'transparent',
-      alignItems: "center", justifyContent: "center",
-      flexDirection: "column", gap: 2,
-    },
-    navIndicatorActive: { backgroundColor: colors.primaryContainer, borderRadius: 26 },
-    tabLabel: { fontSize: 11, color: colors.subtext, letterSpacing: 0.4 },
-    tabLabelActive: { color: colors.onPrimaryContainer, fontWeight: "500" },
+    iconPlaceholder: { backgroundColor: colors.surfaceVariant },
+    favName: { flex: 1, color: colors.onSurface },
+    dragHandle: { width: 32, height: 32, alignItems: "center", justifyContent: "center" },
+    saveBtn: { margin: 10 },
   });
 }
 

@@ -43,7 +43,11 @@ These two halves only communicate through `modules/sidebar.ts` (the JS-side brid
 
 ### Theming
 
-`src/theme.ts` exports `makeColors(scheme)` and `makeStyles(colors)` (Material 3-flavored palette, light/dark). `src/ThemeContext.tsx` provides the active scheme app-wide. Always derive new styles from the existing `colors`/`s` objects passed into screens rather than hardcoding hex values.
+Material 3 everywhere, with Material You dynamic color on Android 12+.
+
+- **Color source**: `OverlayTheme.kt` builds a Material3 themed context (`Theme.Sidebar.Overlay` wrapped with `DynamicColors`) and reads the M3 roles (`M3Roles`). The overlay service uses it directly (`m3()` / `palette()` in `SidebarOverlayService.kt`); the RN side gets the same roles via `SidebarModule.getM3Colors()` → `Sidebar.getM3Colors()`.
+- **RN UI**: react-native-paper (MD3). `app/_layout.tsx` builds the Paper theme with `makePaperTheme()` (`src/theme.ts`) from the native roles, falling back to `BASELINE`, and re-fetches them on app resume. Read colors with `useAppPaperTheme()`; use Paper components and `Text variant=…` rather than hand-built controls. `M3Switch` and `SliderRow` (`src/components/`) exist because Paper has no M3 switch or slider. `makeStyles(colors)` holds only layout for the remaining custom views. Never hardcode hex values.
+- **Overlay**: build each window from a `Palette` (`palette(prefs)`), use `panelCard()` (MaterialCardView) as the window root, and use `pal.ctx` when creating Material Components views. `src/ThemeContext.tsx` still holds the light/dark/system choice.
 
 ### Versioning
 

@@ -260,6 +260,31 @@ class SidebarModule(private val reactContext: ReactApplicationContext) :
         promise.resolve(tab)
     }
 
+    /**
+     * Material 3 color roles for both schemes, as "#RRGGBB" strings. `dynamic` is true when
+     * the roles come from the wallpaper (Android 12+); otherwise they are the static baseline.
+     */
+    @ReactMethod
+    fun getM3Colors(promise: Promise) {
+        try {
+            fun scheme(light: Boolean): WritableMap {
+                val map = WritableNativeMap()
+                OverlayTheme.roles(reactContext, light).toMap().forEach { (k, v) ->
+                    map.putString(k, OverlayTheme.hex(v))
+                }
+                return map
+            }
+            val result = WritableNativeMap()
+            result.putBoolean("dynamic", com.google.android.material.color.DynamicColors.isDynamicColorAvailable())
+            result.putMap("light", scheme(true))
+            result.putMap("dark", scheme(false))
+            promise.resolve(result)
+        } catch (e: Exception) {
+            Log.e(TAG, "Failed to read M3 colors", e)
+            promise.resolve(null)
+        }
+    }
+
     @ReactMethod
     fun hasDndPermission(promise: Promise) {
         val nm = reactContext.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager

@@ -16,7 +16,7 @@ An Android overlay sidebar for quick access to favorite apps. A pull-tab handle 
 - **Drag-to-reorder favorites** via long-press on the drag indicator in the open panel
 - Persists across reboots via a foreground service and boot receiver
 - Auto-hides in fullscreen apps (configurable); battery-friendly polling that pauses when the screen is off
-- **Material You** config UI with dynamic wallpaper colors on Android 12+; four tabs (Handle, Behavior, Control, Apps) with swipe navigation
+- **Material 3 / Material You** throughout: the config UI (react-native-paper) and the overlay (Material Components) both use dynamic wallpaper colors on Android 12+; four tabs (Handle, Behavior, Control, Apps) with swipe navigation
 - **Handle tab**: side (left / right / both), theme (dark / light / system), panel color picker (8 presets + color wheel), position, height, width, opacity
 - **Behavior tab**: auto-hide in fullscreen, app labels, freeform windows and tap behavior, vibration feedback, panel outline, swipe sensitivity, pill gesture mapping, recent apps toggle, keyboard-on-All-Apps toggle
 - **Control tab**: redesigned icon grid with Active Controls strip (drag-to-reorder) and All Controls grid (tap to toggle); permission management for overlay, Do Not Disturb, system settings, and Usage Access

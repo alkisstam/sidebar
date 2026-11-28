@@ -29,6 +29,13 @@ import android.view.animation.DecelerateInterpolator
 import android.view.animation.OvershootInterpolator
 import android.widget.*
 import androidx.core.app.NotificationCompat
+import androidx.core.graphics.ColorUtils
+import android.content.res.ColorStateList
+import com.google.android.material.button.MaterialButton
+import com.google.android.material.card.MaterialCardView
+import com.google.android.material.slider.Slider
+import com.google.android.material.textfield.TextInputEditText
+import com.google.android.material.textfield.TextInputLayout
 import org.json.JSONArray
 import org.json.JSONObject
 import java.util.concurrent.ConcurrentHashMap
@@ -280,39 +287,106 @@ class SidebarOverlayService : Service() {
 
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
+        m3Cache.clear()
         Handler(Looper.getMainLooper()).post {
             if (shown) hidePanel()
             refreshHandle()
         }
     }
 
-    private fun resolvePanelBg(rawColor: String, alpha: Int, light: Boolean): Int {
-        if (rawColor.isNotEmpty()) {
-            try {
-                val c = Color.parseColor(rawColor)
-                return Color.argb(alpha, Color.red(c), Color.green(c), Color.blue(c))
-            } catch (_: IllegalArgumentException) {}
-        }
-        return if (light) Color.argb(alpha, 255, 251, 254) else Color.argb(alpha, 28, 27, 31)
+    // ── Material 3 theming ─────────────────────────────────────────────────────
+
+    // Themed contexts (Material 3 + dynamic color) per light/dark; cleared on config change
+    // so wallpaper / night-mode changes are picked up on the next rebuild.
+    private val m3Cache = HashMap<Boolean, Pair<Context, M3Roles>>()
+
+    private fun m3(light: Boolean): Pair<Context, M3Roles> = m3Cache.getOrPut(light) {
+        val ctx = OverlayTheme.themedContext(this, light)
+        ctx to OverlayTheme.roles(ctx)
     }
 
-    private fun resolveControlsBg(panelBg: Int, rawColor: String, light: Boolean): Int {
-        if (rawColor.isEmpty()) return if (light) Color.argb(255, 220, 212, 230) else Color.argb(255, 54, 52, 59)
-        val hsv = FloatArray(3)
-        Color.colorToHSV(panelBg, hsv)
-        val delta = if (hsv[2] < 0.5f) 0.22f else -0.18f
-        hsv[2] = (hsv[2] + delta).coerceIn(0f, 1f)
-        return Color.HSVToColor(255, hsv)
+    /** Resolved colors for one overlay window. */
+    private data class Palette(
+        val ctx: Context,
+        val roles: M3Roles,
+        val light: Boolean,
+        val panelBg: Int,
+        val tileBg: Int,
+        val onTile: Int,
+        val tileActive: Int,
+        val onTileActive: Int,
+        val label: Int,
+        val labelVariant: Int,
+        val divider: Int,
+        val outline: Int,
+        val showOutline: Boolean,
+    )
+
+    /**
+     * Panel surfaces use the M3 surface-container roles; a user-picked panel color replaces
+     * only the surface, and the light/dark scheme used for content is chosen by its luminance
+     * so text and tiles keep contrast. Accents (primary) always follow the dynamic scheme.
+     */
+    private fun palette(prefs: PillPrefs, alpha: Int = 248): Palette {
+        val custom = prefs.panelColor.takeIf { it.isNotEmpty() }
+            ?.let { runCatching { Color.parseColor(it) }.getOrNull() }
+        val light = if (custom != null) ColorUtils.calculateLuminance(custom) > 0.45 else prefs.theme == "light"
+        val (ctx, r) = m3(light)
+        return Palette(
+            ctx = ctx,
+            roles = r,
+            light = light,
+            panelBg = ColorUtils.setAlphaComponent(custom ?: r.surfaceContainer, alpha),
+            tileBg = if (custom != null) ColorUtils.setAlphaComponent(r.onSurface, 0x1F) else r.surfaceContainerHighest,
+            onTile = r.onSurface,
+            tileActive = r.primary,
+            onTileActive = r.onPrimary,
+            label = r.onSurface,
+            labelVariant = r.onSurfaceVariant,
+            divider = r.outlineVariant,
+            outline = r.outline,
+            showOutline = overlayPrefs().panelOutline,
+        )
     }
 
-    private val panelOutlineColor = Color.parseColor("#39FF14")
-
-    private fun makeOutlinedPanelBackground(panelBg: Int, cornerRadiusDp: Int): GradientDrawable =
-        GradientDrawable().apply {
-            setColor(panelBg)
-            cornerRadius = dp(cornerRadiusDp).toFloat()
-            if (overlayPrefs().panelOutline) setStroke(dp(2), panelOutlineColor)
+    /** M3 card used as the root of every floating panel window. */
+    private fun panelCard(pal: Palette, cornerRadiusDp: Int, elevationDp: Int = 6): MaterialCardView =
+        MaterialCardView(pal.ctx).apply {
+            setCardBackgroundColor(pal.panelBg)
+            radius = dp(cornerRadiusDp).toFloat()
+            cardElevation = dp(elevationDp).toFloat()
+            strokeWidth = if (pal.showOutline) dp(1) else 0
+            strokeColor = pal.outline
+            preventCornerOverlap = true
         }
+
+    private fun rippleBackground(ctx: Context, borderless: Boolean = false): Drawable? {
+        val attr = if (borderless) android.R.attr.selectableItemBackgroundBorderless
+                   else android.R.attr.selectableItemBackground
+        val ta = ctx.obtainStyledAttributes(intArrayOf(attr))
+        return try { ta.getDrawable(0) } finally { ta.recycle() }
+    }
+
+    /**
+     * Applies an M3 type-scale style (size, weight/family, tracking). Attributes are resolved
+     * against [ctx]'s Material theme, since the views themselves are built from the service.
+     */
+    private fun TextView.m3Text(ctx: Context, styleRes: Int, color: Int) {
+        val attrs = intArrayOf(android.R.attr.textSize, android.R.attr.fontFamily, android.R.attr.letterSpacing)
+        val ta = ctx.obtainStyledAttributes(styleRes, attrs)
+        try {
+            val size = ta.getDimensionPixelSize(0, -1)
+            if (size > 0) setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, size.toFloat())
+            ta.getString(1)?.let { typeface = Typeface.create(it, Typeface.NORMAL) }
+            if (ta.hasValue(2)) letterSpacing = ta.getFloat(2, 0f)
+        } finally { ta.recycle() }
+        setTextColor(color)
+    }
+
+    private fun divider(pal: Palette, block: LinearLayout.LayoutParams.() -> Unit = {}) = View(this).apply {
+        setBackgroundColor(pal.divider)
+        layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 1).apply(block)
+    }
 
     private fun overlayPrefs(): OverlayPrefs {
         val p = getSharedPreferences(Prefs.FILE, MODE_PRIVATE)
@@ -528,20 +602,17 @@ class SidebarOverlayService : Service() {
         ))
         dismissOverlay = overlay
 
-        val panelBg = resolvePanelBg(prefs.panelColor, 248, light)
-        val effectiveLight = if (prefs.panelColor.isNotEmpty()) {
-            val hsv = FloatArray(3); Color.colorToHSV(panelBg, hsv); hsv[2] > 0.5f
-        } else light
-        val labelColor = if (effectiveLight) Color.argb(230, 28, 27, 31) else Color.argb(230, 230, 225, 229)
-        val emptyColor = if (effectiveLight) Color.argb(160, 73, 69, 79) else Color.argb(160, 202, 196, 208)
-        val iconColor  = if (effectiveLight) Color.argb(200, 28, 27, 31) else Color.argb(200, 230, 225, 229)
+        val pal = palette(prefs, 248)
+        val labelColor = pal.label
+        val emptyColor = pal.labelVariant
+        val iconColor  = pal.labelVariant
 
-        val root = LinearLayout(this).apply {
+        val content = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            background = makeOutlinedPanelBackground(panelBg, 32)
-            elevation = dp(8).toFloat()
-            clipToOutline = true
-            outlineProvider = ViewOutlineProvider.BACKGROUND
+        }
+        val root = panelCard(pal, 28).apply {
+            addView(content, FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
         }
 
         val toolsBtn = LinearLayout(this).apply {
@@ -550,33 +621,28 @@ class SidebarOverlayService : Service() {
             layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(56))
             isClickable = true
             isFocusable = true
+            background = rippleBackground(pal.ctx)
         }
         toolsBtn.addView(TextView(this).apply {
             text = ""
-            textSize = 20f
+            textSize = 22f
             gravity = Gravity.CENTER
             setTextColor(iconColor)
             typeface = iconTypeface
         })
         toolsBtn.addView(TextView(this).apply {
             text = "Tools"
+            m3Text(pal.ctx, com.google.android.material.R.style.TextAppearance_Material3_LabelSmall, iconColor)
             textSize = 9f
             gravity = Gravity.CENTER
-            setTextColor(iconColor)
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
             ).apply { topMargin = dp(2) }
         })
         toolsBtn.setOnClickListener { toggleControlsPanel(prefs, oPrefs, effectiveSide, panelY) }
-        root.addView(toolsBtn)
+        content.addView(toolsBtn)
 
-
-        root.addView(View(this).apply {
-            setBackgroundColor(Color.argb(40, 128, 128, 128))
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, 1
-            ).apply { marginStart = dp(8); marginEnd = dp(8) }
-        })
+        content.addView(divider(pal) { marginStart = dp(12); marginEnd = dp(12) })
 
         val scroll = ScrollView(this).apply { isVerticalScrollBarEnabled = false }
         val container = LinearLayout(this).apply {
@@ -587,12 +653,12 @@ class SidebarOverlayService : Service() {
         fun loadCell(pkg: String): View? {
             val cached = appIconCache[pkg]
             val cell = if (cached != null) {
-                makeAppCell(pkg, cached.first, cached.second, labelColor, false)
+                makeAppCell(pkg, cached.first, cached.second, labelColor, false, pal = pal)
             } else {
                 try {
                     val info = pm.getApplicationInfo(pkg, 0)
                     makeAppCell(pkg, pm.getApplicationLabel(info).toString(),
-                        pm.getApplicationIcon(pkg), labelColor, false)
+                        pm.getApplicationIcon(pkg), labelColor, false, pal = pal)
                 } catch (e: Exception) { null }
             }
             return cell?.also { v ->
@@ -615,19 +681,15 @@ class SidebarOverlayService : Service() {
             }
         }
         if (recents.isNotEmpty() && pkgs.isNotEmpty()) {
-            container.addView(View(this).apply {
-                setBackgroundColor(Color.argb(40, 128, 128, 128))
-                layoutParams = LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.MATCH_PARENT, dp(1)
-                ).apply { marginStart = dp(8); marginEnd = dp(8); topMargin = dp(4); bottomMargin = dp(4) }
+            container.addView(divider(pal) {
+                marginStart = dp(12); marginEnd = dp(12); topMargin = dp(4); bottomMargin = dp(4)
             })
         }
 
         if (pkgs.isEmpty() && recents.isEmpty()) {
             container.addView(TextView(this).apply {
                 text = "No\nfavs"
-                setTextColor(emptyColor)
-                textSize = 11f
+                m3Text(pal.ctx, com.google.android.material.R.style.TextAppearance_Material3_LabelMedium, emptyColor)
                 gravity = Gravity.CENTER
                 setPadding(dp(4), dp(16), dp(4), dp(16))
             })
@@ -642,7 +704,7 @@ class SidebarOverlayService : Service() {
         }
 
         scroll.addView(container)
-        root.addView(scroll, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f))
+        content.addView(scroll, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f))
 
         val panelGravity = if (effectiveSide == "left") Gravity.START or Gravity.TOP
                            else Gravity.END or Gravity.TOP
@@ -686,42 +748,32 @@ class SidebarOverlayService : Service() {
             return
         }
 
-        val light = prefs.theme == "light"
-        val panelBg    = resolvePanelBg(prefs.panelColor, 248, light)
-        val effectiveLight = if (prefs.panelColor.isNotEmpty()) {
-            val hsv = FloatArray(3); Color.colorToHSV(panelBg, hsv); hsv[2] > 0.5f
-        } else light
-        val tileBg     = if (effectiveLight) Color.argb(130, 115, 105, 130) else Color.argb(130, 55, 52, 62)
-        val tileActive = if (effectiveLight) Color.argb(255, 103, 80, 164)  else Color.argb(255, 79, 55, 139)
-        val labelColor = if (effectiveLight) Color.argb(230, 28, 27, 31)    else Color.argb(230, 230, 225, 229)
+        val pal = palette(prefs, 248)
 
-        val ctrl = LinearLayout(this).apply {
+        val ctrlContent = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            background = makeOutlinedPanelBackground(panelBg, 22)
-            elevation = dp(8).toFloat()
-            clipToOutline = true
-            outlineProvider = ViewOutlineProvider.BACKGROUND
-            setPadding(dp(6), dp(8), dp(6), dp(8))
+            setPadding(dp(8), dp(10), dp(8), dp(10))
         }
+        val ctrl = panelCard(pal, 24).apply { addView(ctrlContent) }
 
         if (oPrefs.showBrightnessSlider) {
             val sliderRow = makeBrightnessSliderRow(
-                "", getBrightness(), 0, 255, labelColor, tileActive, tileBg
+                "", getBrightness(), 0, 255, pal
             ) { setBrightness(it) }
-            ctrl.addView(sliderRow, LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, dp(44)
+            ctrlContent.addView(sliderRow, LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, dp(48)
             ).apply { bottomMargin = dp(6) })
         }
 
         val tileBuilders: Map<String, (() -> View)?> = mapOf(
-            "torch"      to (if (oPrefs.showTorch)        ({ makeControlTile("Torch",   { "" }, tileBg, tileActive, { torchEnabled },          { if (torchEnabled) "On" else "Off" })           { toggleTorch() } }) else null),
-            "rotate"     to (if (oPrefs.showAutoRotate)   ({ makeControlTile("Rotate",  { "" }, tileBg, tileActive, { isAutoRotateEnabled() },  { if (isAutoRotateEnabled()) "On" else "Off" })  { toggleAutoRotate() } }) else null),
-            "brightness" to (if (oPrefs.showAutoBrightness)({ makeControlTile("Brightness", { "" }, tileBg, tileActive, { isAutoBrightnessEnabled() }, { if (isAutoBrightnessEnabled()) "Auto" else "Manual" }) { toggleAutoBrightness() } }) else null),
-            "ringer"     to (if (oPrefs.showRingerMode)   ({ makeControlTile("Ringer",  { getRingerIcon() }, tileBg, tileActive, { isRingerActive() }, { getRingerSubtitle() })                        { toggleRingerMode() } }) else null),
-            "share"      to (if (oPrefs.showQuickShare)   ({ makeControlTile("Share",   { "" }, tileBg, tileActive, { false },                 { "" })                                          { launchQuickShare() } }) else null),
-            "power"      to (if (oPrefs.showPower)        ({ makeControlTile("Power",   { "" }, tileBg, tileActive, { false },                 { "" })                                          { openPowerMenu() } }) else null),
-            "qr"         to (if (oPrefs.showQr)           ({ makeControlTile("QR Scan", { "" }, tileBg, tileActive, { false },                 { "" })                                          { launchQrScanner() } }) else null),
-            "dnd"        to (if (oPrefs.showDnd)          ({ makeControlTile("DND",     { if (isDndEnabled()) "" else "" }, tileBg, tileActive, { isDndEnabled() }, { if (isDndEnabled()) "On" else "Off" }) { toggleDnd() } }) else null),
+            "torch"      to (if (oPrefs.showTorch)        ({ makeControlTile("Torch",   { "" }, pal, { torchEnabled },          { if (torchEnabled) "On" else "Off" })           { toggleTorch() } }) else null),
+            "rotate"     to (if (oPrefs.showAutoRotate)   ({ makeControlTile("Rotate",  { "" }, pal, { isAutoRotateEnabled() },  { if (isAutoRotateEnabled()) "On" else "Off" })  { toggleAutoRotate() } }) else null),
+            "brightness" to (if (oPrefs.showAutoBrightness)({ makeControlTile("Brightness", { "" }, pal, { isAutoBrightnessEnabled() }, { if (isAutoBrightnessEnabled()) "Auto" else "Manual" }) { toggleAutoBrightness() } }) else null),
+            "ringer"     to (if (oPrefs.showRingerMode)   ({ makeControlTile("Ringer",  { getRingerIcon() }, pal, { isRingerActive() }, { getRingerSubtitle() })                        { toggleRingerMode() } }) else null),
+            "share"      to (if (oPrefs.showQuickShare)   ({ makeControlTile("Share",   { "" }, pal, { false },                 { "" })                                          { launchQuickShare() } }) else null),
+            "power"      to (if (oPrefs.showPower)        ({ makeControlTile("Power",   { "" }, pal, { false },                 { "" })                                          { openPowerMenu() } }) else null),
+            "qr"         to (if (oPrefs.showQr)           ({ makeControlTile("QR Scan", { "" }, pal, { false },                 { "" })                                          { launchQrScanner() } }) else null),
+            "dnd"        to (if (oPrefs.showDnd)          ({ makeControlTile("DND",     { if (isDndEnabled()) "" else "" }, pal, { isDndEnabled() }, { if (isDndEnabled()) "On" else "Off" }) { toggleDnd() } }) else null),
         )
         val knownOrder = oPrefs.controlTilesOrder
         val tileViews = mutableListOf<View>()
@@ -745,7 +797,7 @@ class SidebarOverlayService : Service() {
                     }
                 })
             }
-            ctrl.addView(row)
+            ctrlContent.addView(row)
         }
 
         val actRow = LinearLayout(this).apply {
@@ -754,11 +806,11 @@ class SidebarOverlayService : Service() {
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
             ).apply { if (tileViews.isNotEmpty() || oPrefs.showBrightnessSlider) topMargin = dp(6) }
         }
-        if (oPrefs.showVolume) actRow.addView(makeControlTile("Volume", { "" }, tileBg, tileActive,
+        if (oPrefs.showVolume) actRow.addView(makeControlTile("Volume", { "" }, pal,
             { false }, { "" }) { toggleVolumePanel(prefs, effectiveSide, panelY) })
-        actRow.addView(makeControlTile("All Apps", { "" }, tileBg, tileActive,
+        actRow.addView(makeControlTile("All Apps", { "" }, pal,
             { false }, { "" }) { showAllAppsDrawer() })
-        actRow.addView(makeControlTile("Edit", { "" }, tileBg, tileActive,
+        actRow.addView(makeControlTile("Edit", { "" }, pal,
             { false }, { "" }) {
             hidePanel()
             getSharedPreferences(Prefs.FILE, MODE_PRIVATE).edit().putString(Prefs.LAUNCH_TAB, "apps").apply()
@@ -766,7 +818,7 @@ class SidebarOverlayService : Service() {
                 ?.apply { addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT) }
                 ?.let { startActivity(it) }
         })
-        ctrl.addView(actRow)
+        ctrlContent.addView(actRow)
 
         val screenHeight = resources.displayMetrics.heightPixels
         val panelGravity = if (effectiveSide == "left") Gravity.START or Gravity.TOP
@@ -807,27 +859,18 @@ class SidebarOverlayService : Service() {
             return
         }
 
-        val light = prefs.theme == "light"
-        val panelBg    = resolvePanelBg(prefs.panelColor, 248, light)
-        val effectiveLight = if (prefs.panelColor.isNotEmpty()) {
-            val hsv = FloatArray(3); Color.colorToHSV(panelBg, hsv); hsv[2] > 0.5f
-        } else light
-        val tileBg     = if (effectiveLight) Color.argb(130, 115, 105, 130) else Color.argb(130, 55, 52, 62)
-        val tileActive = if (effectiveLight) Color.argb(255, 103, 80, 164)  else Color.argb(255, 79, 55, 139)
-        val labelColor = if (effectiveLight) Color.argb(230, 28, 27, 31)    else Color.argb(230, 230, 225, 229)
+        val pal = palette(prefs, 248)
+        val labelColor = pal.labelVariant
 
         val am = getSystemService(AUDIO_SERVICE) as AudioManager
 
-        val ctrl = LinearLayout(this).apply {
+        val volContent = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            background = makeOutlinedPanelBackground(panelBg, 22)
-            elevation = dp(8).toFloat()
-            clipToOutline = true
-            outlineProvider = ViewOutlineProvider.BACKGROUND
             clipChildren = false
             clipToPadding = false
             setPadding(dp(8), dp(12), dp(8), dp(12))
         }
+        val ctrl = panelCard(pal, 24).apply { addView(volContent) }
 
         val streams = listOf(
             Triple(AudioManager.STREAM_MUSIC,        "", "Media"),
@@ -854,61 +897,40 @@ class SidebarOverlayService : Service() {
                 layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
             }
 
+            // M3 tonal icon button
             col.addView(TextView(this).apply {
                 text = icon
-                textSize = 18f
+                textSize = 20f
                 gravity = Gravity.CENTER
-                setTextColor(labelColor)
+                setTextColor(pal.roles.onSecondaryContainer)
                 typeface = iconTypeface
-                background = GradientDrawable().apply { setColor(tileBg); cornerRadius = dp(12).toFloat() }
-                val sz = dp(40)
-                setPadding(dp(4), dp(4), dp(4), dp(4))
-                layoutParams = LinearLayout.LayoutParams(sz, sz)
+                background = GradientDrawable().apply {
+                    setColor(pal.roles.secondaryContainer); cornerRadius = dp(20).toFloat()
+                }
+                layoutParams = LinearLayout.LayoutParams(dp(40), dp(40))
             })
 
-            val sliderVisualW = dp(36)
+            val sliderVisualW = dp(40)
             val sliderVisualH = dp(160)
             val frame = FrameLayout(this).apply {
                 clipChildren = false
                 clipToPadding = false
                 layoutParams = LinearLayout.LayoutParams(sliderVisualW, sliderVisualH).apply { topMargin = dp(10) }
             }
-            val trackH = sliderVisualW
-            val r = trackH / 2f
-            val bgGd = GradientDrawable().apply {
-                shape = GradientDrawable.RECTANGLE; cornerRadius = r; setColor(tileBg)
-            }
-            val fillGd = GradientDrawable().apply {
-                shape = GradientDrawable.RECTANGLE; cornerRadius = r; setColor(tileActive)
-            }
-            val trackDrawable = LayerDrawable(arrayOf(bgGd,
-                ClipDrawable(fillGd, Gravity.START, ClipDrawable.HORIZONTAL))).apply {
-                setId(0, android.R.id.background); setId(1, android.R.id.progress)
-            }
-            val seekBar = SeekBar(this).apply {
-                max = maxVol
-                progress = curVol
+            // Material 3 slider (thick track), rotated to run bottom → top.
+            val slider = makeM3Slider(pal, 0f, maxOf(1, maxVol).toFloat(), curVol.toFloat()) { v ->
+                am.setStreamVolume(stream, v.toInt(), 0)
+            }.apply {
                 rotation = -90f
-                progressDrawable = trackDrawable
-                thumb = null
-                splitTrack = false
                 layoutParams = FrameLayout.LayoutParams(sliderVisualH, sliderVisualW, Gravity.CENTER)
-                setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
-                    override fun onProgressChanged(sb: SeekBar, progress: Int, fromUser: Boolean) {
-                        if (fromUser) am.setStreamVolume(stream, progress, 0)
-                    }
-                    override fun onStartTrackingTouch(sb: SeekBar) {}
-                    override fun onStopTrackingTouch(sb: SeekBar) {}
-                })
             }
-            frame.addView(seekBar)
+            frame.addView(slider)
             col.addView(frame)
 
             col.addView(TextView(this).apply {
                 text = label
-                textSize = 10f
+                m3Text(pal.ctx, com.google.android.material.R.style.TextAppearance_Material3_LabelSmall, labelColor)
                 gravity = Gravity.CENTER
-                setTextColor(labelColor)
                 layoutParams = LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
                 ).apply { topMargin = dp(8) }
@@ -916,7 +938,7 @@ class SidebarOverlayService : Service() {
 
             row.addView(col)
         }
-        ctrl.addView(row)
+        volContent.addView(row)
 
         val screenHeight = resources.displayMetrics.heightPixels
         val panelGravity = if (effectiveSide == "left") Gravity.START or Gravity.TOP
@@ -993,13 +1015,8 @@ class SidebarOverlayService : Service() {
         val drawerW = (dm.widthPixels * 0.8).toInt()
         val drawerH = (dm.heightPixels * 0.72).toInt()
 
-        val panelBg    = resolvePanelBg(p.panelColor, 252, light)
-        val effectiveLight = if (p.panelColor.isNotEmpty()) {
-            val hsv = FloatArray(3); Color.colorToHSV(panelBg, hsv); hsv[2] > 0.5f
-        } else light
-        val tileBg     = if (effectiveLight) Color.argb(130, 115, 105, 130) else Color.argb(130, 55, 52, 62)
-        val labelColor = if (effectiveLight) Color.argb(140, 28, 27, 31)    else Color.argb(140, 230, 225, 229)
-        val indClr     = if (effectiveLight) Color.argb(60, 0, 0, 0)        else Color.argb(80, 255, 255, 255)
+        val pal = palette(p, 252)
+        val labelColor = pal.label
 
         val dismissView = View(this).apply {
             setBackgroundColor(Color.TRANSPARENT)
@@ -1011,63 +1028,67 @@ class SidebarOverlayService : Service() {
         ))
         allAppsDismissOverlay = dismissView
 
-        val root = LinearLayout(this).apply {
+        val drawerContent = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            background = makeOutlinedPanelBackground(panelBg, 24)
-            elevation = dp(8).toFloat()
-            clipToOutline = true
-            outlineProvider = ViewOutlineProvider.BACKGROUND
+        }
+        val root = panelCard(pal, 28, elevationDp = 8).apply {
+            addView(drawerContent, FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
         }
 
         // Header row
         val header = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(16), dp(12), dp(12), dp(8))
+            setPadding(dp(24), dp(16), dp(12), dp(4))
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)
         }
         header.addView(TextView(this).apply {
             text = "All Apps"
-            textSize = 16f
-            typeface = android.graphics.Typeface.DEFAULT_BOLD
-            setTextColor(labelColor)
+            m3Text(pal.ctx, com.google.android.material.R.style.TextAppearance_Material3_TitleLarge, pal.label)
             layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
         })
-        header.addView(TextView(this).apply {
-            text = "✕"
-            textSize = 14f
-            gravity = Gravity.CENTER
-            setTextColor(labelColor)
-            setPadding(dp(10), dp(6), dp(10), dp(6))
-            background = GradientDrawable().apply { setColor(tileBg); cornerRadius = dp(20).toFloat() }
-            isClickable = true; isFocusable = true
+        // M3 standard icon button (close)
+        header.addView(MaterialButton(pal.ctx, null,
+            com.google.android.material.R.attr.materialIconButtonStyle).apply {
+            text = ""
+            typeface = iconTypeface
+            textSize = 22f
+            setTextColor(pal.labelVariant)
+            contentDescription = "Close"
             setOnClickListener { hideAllAppsDrawer() }
         })
-        root.addView(header)
+        drawerContent.addView(header)
 
-        root.addView(View(this).apply {
-            setBackgroundColor(indClr)
-            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 1)
-        })
-
-        // Search bar
-        val hintColor = Color.argb(120, Color.red(labelColor), Color.green(labelColor), Color.blue(labelColor))
-        val searchBox = android.widget.EditText(this).apply {
+        // M3 search bar (filled text field, full-rounded, leading search icon)
+        val searchLayout = TextInputLayout(pal.ctx, null,
+            com.google.android.material.R.attr.textInputFilledStyle).apply {
+            isHintEnabled = false
+            boxBackgroundMode = TextInputLayout.BOX_BACKGROUND_FILLED
+            boxBackgroundColor = pal.roles.surfaceContainerHigh
+            val r = dp(28).toFloat()
+            setBoxCornerRadii(r, r, r, r)
+            boxStrokeWidth = 0
+            boxStrokeWidthFocused = 0
+            startIconDrawable = androidx.core.content.ContextCompat.getDrawable(
+                pal.ctx, com.google.android.material.R.drawable.ic_search_black_24)
+            setStartIconTintList(ColorStateList.valueOf(pal.labelVariant))
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { setMargins(dp(16), dp(8), dp(16), dp(8)) }
+        }
+        val searchBox = TextInputEditText(searchLayout.context).apply {
             hint = "Search apps"
-            textSize = 14f
-            setTextColor(labelColor)
-            setHintTextColor(hintColor)
-            background = GradientDrawable().apply { setColor(tileBg); cornerRadius = dp(20).toFloat() }
-            setPadding(dp(16), dp(10), dp(16), dp(10))
+            setTextColor(pal.label)
+            setHintTextColor(pal.labelVariant)
+            setPadding(paddingLeft, dp(14), paddingRight, dp(14))
             isSingleLine = true
             inputType = android.text.InputType.TYPE_CLASS_TEXT
             imeOptions = android.view.inputmethod.EditorInfo.IME_ACTION_GO
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply { setMargins(dp(12), dp(8), dp(12), dp(8)) }
         }
-        root.addView(searchBox)
+        searchLayout.addView(searchBox)
+        drawerContent.addView(searchLayout)
 
         // Scrollable grid
         val scroll = ScrollView(this).apply { isVerticalScrollBarEnabled = false }
@@ -1077,14 +1098,14 @@ class SidebarOverlayService : Service() {
         }
         grid.addView(TextView(this).apply {
             text = "Loading…"
-            setTextColor(labelColor)
+            setTextColor(pal.labelVariant)
             gravity = Gravity.CENTER
             setPadding(0, dp(40), 0, dp(40))
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)
         })
         scroll.addView(grid)
-        root.addView(scroll, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f))
+        drawerContent.addView(scroll, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f))
 
         wm.addView(root, WindowManager.LayoutParams(
             drawerW, drawerH,
@@ -1124,7 +1145,7 @@ class SidebarOverlayService : Service() {
             if (filtered.isEmpty()) {
                 grid.addView(TextView(this).apply {
                     text = if (query.isEmpty()) "" else "No results"
-                    setTextColor(labelColor)
+                    setTextColor(pal.labelVariant)
                     gravity = Gravity.CENTER
                     setPadding(0, dp(40), 0, dp(40))
                     layoutParams = LinearLayout.LayoutParams(
@@ -1144,7 +1165,7 @@ class SidebarOverlayService : Service() {
                 }
                 val (pkg, name, icon) = app
                 row?.addView(makeAppCell(pkg, name, icon, labelColor, true,
-                    isHighlighted = query.isNotEmpty() && i == 0) {
+                    isHighlighted = query.isNotEmpty() && i == 0, pal = pal) {
                     hideAllAppsDrawer()
                     doLaunch(pkg)
                 })
@@ -1225,32 +1246,50 @@ class SidebarOverlayService : Service() {
     private fun makeControlTile(
         label: String,
         getIcon: () -> String,
-        bgColor: Int, activeColor: Int,
+        pal: Palette,
         getActive: () -> Boolean,
         getSubtitle: () -> String,
         swipeGd: GestureDetector? = null,
         onClick: () -> Unit
-    ): LinearLayout {
-        val tile = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            gravity = Gravity.CENTER
-            layoutParams = LinearLayout.LayoutParams(0, dp(60), 1f).apply {
+    ): View {
+        // M3 tile: filled card, primary when active, surface-container-highest otherwise.
+        val tile = MaterialCardView(pal.ctx).apply {
+            layoutParams = LinearLayout.LayoutParams(0, dp(64), 1f).apply {
                 marginStart = dp(3); marginEnd = dp(3)
             }
+            radius = dp(16).toFloat()
+            cardElevation = 0f
+            strokeWidth = 0
             isClickable = true
             isFocusable = true
         }
+        val inner = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+        }
+        tile.addView(inner, FrameLayout.LayoutParams(
+            FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
 
         val iconTv = TextView(this).apply {
-            textSize = 20f
+            textSize = 22f
             gravity = Gravity.CENTER
-            setTextColor(Color.WHITE)
             typeface = iconTypeface
         }
+        val labelTv = TextView(this).apply {
+            text = label
+            m3Text(pal.ctx, com.google.android.material.R.style.TextAppearance_Material3_LabelSmall, pal.onTile)
+            textSize = 10f
+            gravity = Gravity.CENTER
+            maxLines = 1
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = dp(2) }
+        }
         val subtitleTv = TextView(this).apply {
+            m3Text(pal.ctx, com.google.android.material.R.style.TextAppearance_Material3_LabelSmall, pal.onTile)
             textSize = 9f
             gravity = Gravity.CENTER
-            setTextColor(Color.argb(180, 255, 255, 255))
             maxLines = 1
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
@@ -1259,12 +1298,16 @@ class SidebarOverlayService : Service() {
         }
 
         fun update() {
-            tile.background = GradientDrawable().apply {
-                setColor(if (getActive()) activeColor else bgColor)
-                cornerRadius = dp(12).toFloat()
-            }
+            val active = getActive()
+            val fg = if (active) pal.onTileActive else pal.onTile
+            tile.setCardBackgroundColor(if (active) pal.tileActive else pal.tileBg)
+            tile.rippleColor = ColorStateList.valueOf(ColorUtils.setAlphaComponent(fg, 0x1F))
+            iconTv.setTextColor(fg)
+            labelTv.setTextColor(fg)
+            subtitleTv.setTextColor(ColorUtils.setAlphaComponent(fg, 0xCC))
             iconTv.text = getIcon()
             subtitleTv.text = getSubtitle()
+            subtitleTv.visibility = if (subtitleTv.text.isNullOrEmpty()) View.GONE else View.VISIBLE
         }
         update()
 
@@ -1278,7 +1321,7 @@ class SidebarOverlayService : Service() {
             when (event.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
                     touchDownX = event.rawX; touchDownY = event.rawY; touchSwiped = false
-                    tile.animate().withLayer().scaleX(0.90f).scaleY(0.90f).setDuration(80).start()
+                    tile.animate().withLayer().scaleX(0.94f).scaleY(0.94f).setDuration(80).start()
                 }
                 MotionEvent.ACTION_MOVE ->
                     if (Math.abs(event.rawX - touchDownX) > dp(8) ||
@@ -1290,19 +1333,9 @@ class SidebarOverlayService : Service() {
             touchSwiped
         }
 
-        tile.addView(iconTv)
-        tile.addView(TextView(this).apply {
-            text = label
-            textSize = 10f
-            gravity = Gravity.CENTER
-            setTextColor(Color.WHITE)
-            maxLines = 1
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply { topMargin = dp(2) }
-        })
-        tile.addView(subtitleTv)
+        inner.addView(iconTv)
+        inner.addView(labelTv)
+        inner.addView(subtitleTv)
         return tile
     }
 
@@ -1462,66 +1495,48 @@ class SidebarOverlayService : Service() {
     private fun makeBrightnessSliderRow(
         icon: String,
         initial: Int, min: Int, max: Int,
-        iconColor: Int,
-        fillColor: Int,
-        bgColor: Int,
+        pal: Palette,
         onChange: (Int) -> Unit
     ): View {
-        val h = dp(44)
-        val r = h / 2f
-
-        val bgGd = GradientDrawable().apply {
-            shape = GradientDrawable.RECTANGLE; cornerRadius = r; setColor(bgColor)
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(48))
         }
-        val fillGd = GradientDrawable().apply {
-            shape = GradientDrawable.RECTANGLE; cornerRadius = r; setColor(fillColor)
-        }
-
-        val container = FrameLayout(this).apply {
-            background = bgGd
-            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, h)
-        }
-
-        val fillView = View(this).apply {
-            background = fillGd
-            layoutParams = FrameLayout.LayoutParams(h, FrameLayout.LayoutParams.MATCH_PARENT)
-        }
-        container.addView(fillView)
-
-        container.addView(TextView(this).apply {
+        row.addView(TextView(this).apply {
             text = icon
-            textSize = 18f
+            textSize = 20f
             gravity = Gravity.CENTER
-            setTextColor(iconColor)
+            setTextColor(pal.labelVariant)
             typeface = iconTypeface
-            layoutParams = FrameLayout.LayoutParams(h, FrameLayout.LayoutParams.MATCH_PARENT)
+            layoutParams = LinearLayout.LayoutParams(dp(32), LinearLayout.LayoutParams.MATCH_PARENT)
         })
+        row.addView(makeM3Slider(pal, min.toFloat(), max.toFloat(), initial.toFloat()) { v ->
+            onChange(v.toInt())
+        }.apply {
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f)
+        })
+        return row
+    }
 
-        fun updateFill(progress: Int) {
-            val w = container.width.takeIf { it > 0 } ?: return
-            val fraction = (progress - min).toFloat() / (max - min)
-            val fillW = (fraction * w).toInt().coerceAtLeast(h)
-            (fillView.layoutParams as FrameLayout.LayoutParams).width = fillW
-            fillView.requestLayout()
-        }
-
-        container.post { updateFill(initial) }
-
-        container.setOnTouchListener { v, event ->
-            when (event.actionMasked) {
-                MotionEvent.ACTION_DOWN, MotionEvent.ACTION_MOVE -> {
-                    val frac = (event.x / v.width).coerceIn(0f, 1f)
-                    val prog = (min + frac * (max - min)).toInt()
-                    updateFill(prog)
-                    onChange(prog)
-                    true
-                }
-                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> true
-                else -> false
-            }
-        }
-
-        return container
+    /** Material 3 slider with a thick (expressive-style) track, no value label. */
+    private fun makeM3Slider(
+        pal: Palette, from: Float, to: Float, initial: Float,
+        onChange: (Float) -> Unit
+    ): Slider = Slider(pal.ctx).apply {
+        valueFrom = from
+        valueTo = to
+        stepSize = 0f
+        value = initial.coerceIn(from, to)
+        labelBehavior = com.google.android.material.slider.LabelFormatter.LABEL_GONE
+        trackHeight = dp(16)
+        trackActiveTintList = ColorStateList.valueOf(pal.roles.primary)
+        trackInactiveTintList = ColorStateList.valueOf(pal.roles.secondaryContainer)
+        thumbTintList = ColorStateList.valueOf(pal.roles.primary)
+        haloRadius = 0
+        isTickVisible = false
+        thumbHeight = dp(32)
+        addOnChangeListener { _, v, fromUser -> if (fromUser) onChange(v) }
     }
 
     // ── Slider row ────────────────────────────────────────────────────────────
@@ -1588,6 +1603,7 @@ class SidebarOverlayService : Service() {
         pkg: String, name: String, icon: Drawable,
         labelColor: Int = Color.WHITE, showLabel: Boolean = true,
         isHighlighted: Boolean = false,
+        pal: Palette? = null,
         onClick: () -> Unit = { launch(pkg) }
     ): View {
         val cell = LinearLayout(this).apply {
@@ -1597,12 +1613,14 @@ class SidebarOverlayService : Service() {
             isClickable = true
             isFocusable = true
             layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
-            if (isHighlighted) {
+            if (isHighlighted && pal != null) {
+                // First search result (launched on IME "Go"): M3 secondary-container highlight.
                 background = GradientDrawable().apply {
-                    setColor(Color.TRANSPARENT)
-                    cornerRadius = dp(12).toFloat()
-                    setStroke(dp(2), panelOutlineColor)
+                    setColor(pal.roles.secondaryContainer)
+                    cornerRadius = dp(16).toFloat()
                 }
+            } else if (pal != null) {
+                foreground = rippleBackground(pal.ctx)
             }
             setOnClickListener { onClick() }
             setOnLongClickListener { showAppContextMenu(pkg, name, it); true }
@@ -1626,7 +1644,8 @@ class SidebarOverlayService : Service() {
         if (showLabel) {
             cell.addView(TextView(this).apply {
                 text = name
-                setTextColor(labelColor)
+                if (pal != null) m3Text(pal.ctx, com.google.android.material.R.style.TextAppearance_Material3_LabelMedium, labelColor)
+                setTextColor(if (isHighlighted && pal != null) pal.roles.onSecondaryContainer else labelColor)
                 textSize = 11f
                 maxLines = 1
                 ellipsize = android.text.TextUtils.TruncateAt.END
@@ -1811,18 +1830,32 @@ class SidebarOverlayService : Service() {
         val appIcon: Drawable? = try { packageManager.getApplicationIcon(pkg) } catch (_: Exception) { null }
         val titleH  = dp(44)
         val resizeSz = dp(32)
+        val chromeLight = pillPrefs().theme == "light"
+        val (chromeCtx, cr) = m3(chromeLight)
+        val chromeFg = cr.onSurface
 
-        // Title bar
+        // Title bar (M3 surface-container-highest, top corners rounded)
         val bar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(10), 0, dp(6), 0)
-            elevation = dp(8).toFloat()
+            setPadding(dp(12), 0, dp(4), 0)
+            elevation = dp(3).toFloat()
             background = GradientDrawable().apply {
-                setColor(Color.argb(220, 28, 27, 31))
-                cornerRadii = floatArrayOf(dp(10).toFloat(), dp(10).toFloat(), dp(10).toFloat(), dp(10).toFloat(), 0f, 0f, 0f, 0f)
+                setColor(ColorUtils.setAlphaComponent(cr.surfaceContainerHighest, 240))
+                val r = dp(16).toFloat()
+                cornerRadii = floatArrayOf(r, r, r, r, 0f, 0f, 0f, 0f)
             }
         }
+        fun chromeIconButton(glyph: String, desc: String, onClick: () -> Unit) =
+            TextView(this).apply {
+                text = glyph; typeface = iconTypeface; textSize = 20f; gravity = Gravity.CENTER
+                setTextColor(cr.onSurfaceVariant)
+                contentDescription = desc
+                background = rippleBackground(chromeCtx, borderless = true)
+                isClickable = true; isFocusable = true
+                layoutParams = LinearLayout.LayoutParams(dp(40), dp(40))
+                setOnClickListener { onClick() }
+            }
         appIcon?.let {
             bar.addView(ImageView(this).apply {
                 setImageDrawable(it)
@@ -1831,16 +1864,12 @@ class SidebarOverlayService : Service() {
             })
         }
         bar.addView(TextView(this).apply {
-            text = appName; textSize = 13f
-            setTextColor(Color.argb(220, 230, 224, 233))
+            text = appName
+            m3Text(chromeCtx, com.google.android.material.R.style.TextAppearance_Material3_TitleSmall, chromeFg)
             maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END
             layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
         })
-        bar.addView(TextView(this).apply {
-            text = "⛶"; textSize = 14f; gravity = Gravity.CENTER
-            setTextColor(Color.argb(180, 230, 224, 233))
-            layoutParams = LinearLayout.LayoutParams(dp(40), dp(40))
-            setOnClickListener {
+        bar.addView(chromeIconButton("\ue5d0", "Fullscreen") {
                 val component = freeformComponents[taskId]
                 removeFreeformChrome(taskId)
                 Thread {
@@ -1850,18 +1879,12 @@ class SidebarOverlayService : Service() {
                         }
                     }
                 }.start()
-            }
         })
-        bar.addView(TextView(this).apply {
-            text = "✕"; textSize = 15f; gravity = Gravity.CENTER
-            setTextColor(Color.argb(200, 230, 224, 233))
-            layoutParams = LinearLayout.LayoutParams(dp(40), dp(40))
-            setOnClickListener {
+        bar.addView(chromeIconButton("\ue5cd", "Close") {
                 val rootTaskId = freeformRootTasks[taskId] ?: taskId
                 removeFreeformChrome(taskId)
                 // Same as swiping the task away in Recents; force-stop would kill the app and lose state.
                 Thread { runCatching { Shizuku.newProcess(arrayOf("am", "stack", "remove", "$rootTaskId"), null, null).waitFor() } }.start()
-            }
         })
 
         val tp = WindowManager.LayoutParams(
@@ -1915,7 +1938,7 @@ class SidebarOverlayService : Service() {
         // Resize handle
         val rh = View(this).apply {
             elevation = dp(8).toFloat()
-            background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(Color.argb(160, 80, 80, 110)) }
+            background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(ColorUtils.setAlphaComponent(cr.primary, 200)) }
         }
         val rp = WindowManager.LayoutParams(
             resizeSz, resizeSz, overlayType(),
@@ -2014,13 +2037,7 @@ class SidebarOverlayService : Service() {
     private fun showAppContextMenu(pkg: String, name: String, anchor: View) {
         hideContextMenu()
         val prefs = pillPrefs()
-        val light = prefs.theme == "light"
-        val panelBg = resolvePanelBg(prefs.panelColor, 252, light)
-        val effectiveLight = if (prefs.panelColor.isNotEmpty()) {
-            val hsv = FloatArray(3); Color.colorToHSV(panelBg, hsv); hsv[2] > 0.5f
-        } else light
-        val tileBg = if (effectiveLight) Color.argb(130, 115, 105, 130) else Color.argb(130, 55, 52, 62)
-        val labelColor = if (effectiveLight) Color.argb(140, 28, 27, 31) else Color.argb(140, 230, 225, 229)
+        val pal = palette(prefs, 255)
 
         val loc = IntArray(2)
         anchor.getLocationOnScreen(loc)
@@ -2031,34 +2048,34 @@ class SidebarOverlayService : Service() {
         mx = mx.coerceIn(dp(8), dm.widthPixels - menuW - dp(8))
         my = my.coerceIn(dp(8), dm.heightPixels - dp(140))
 
-        val menu = LinearLayout(this).apply {
+        // M3 menu: surface-container card, extra-small padding, 48dp items.
+        val menuItems = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            background = GradientDrawable().apply { setColor(panelBg); cornerRadius = dp(16).toFloat() }
-            elevation = dp(10).toFloat()
-            setPadding(dp(4), dp(4), dp(4), dp(4))
+            setPadding(0, dp(8), 0, dp(8))
         }
-        menu.addView(TextView(this).apply {
+        val menu = MaterialCardView(pal.ctx).apply {
+            setCardBackgroundColor(pal.panelBg)
+            radius = dp(4).toFloat()
+            cardElevation = dp(3).toFloat()
+            strokeWidth = 0
+            addView(menuItems)
+        }
+        menuItems.addView(TextView(this).apply {
             text = name
-            textSize = 12f
-            typeface = android.graphics.Typeface.DEFAULT_BOLD
-            setTextColor(Color.argb(160, Color.red(labelColor), Color.green(labelColor), Color.blue(labelColor)))
-            setPadding(dp(14), dp(10), dp(14), dp(6))
+            m3Text(pal.ctx, com.google.android.material.R.style.TextAppearance_Material3_LabelLarge, pal.labelVariant)
+            setPadding(dp(12), dp(8), dp(12), dp(8))
             maxLines = 1
             ellipsize = android.text.TextUtils.TruncateAt.END
         })
-        menu.addView(View(this).apply {
-            setBackgroundColor(Color.argb(30, 0, 0, 0))
-            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 1).apply {
-                setMargins(dp(8), dp(2), dp(8), dp(2))
-            }
-        })
+        menuItems.addView(divider(pal) { setMargins(0, dp(4), 0, dp(4)) })
         fun item(label: String, action: () -> Unit) = TextView(this).apply {
             text = label
-            textSize = 14f
-            setTextColor(labelColor)
-            setPadding(dp(14), dp(12), dp(14), dp(12))
+            m3Text(pal.ctx, com.google.android.material.R.style.TextAppearance_Material3_BodyLarge, pal.label)
+            gravity = Gravity.CENTER_VERTICAL
+            minHeight = dp(48)
+            setPadding(dp(12), 0, dp(12), 0)
             isClickable = true; isFocusable = true
-            background = GradientDrawable().apply { setColor(Color.TRANSPARENT); cornerRadius = dp(12).toFloat() }
+            background = rippleBackground(pal.ctx)
             setOnClickListener { hideContextMenu(); action() }
         }
         val o = overlayPrefs()
@@ -2067,7 +2084,7 @@ class SidebarOverlayService : Service() {
             o.freeformOnTap -> "Open in Fullscreen"
             else -> "Open Floating"
         }
-        menu.addView(item(openLabel) { doLaunch(pkg, o.freeformWindows && !o.freeformOnTap) })
+        menuItems.addView(item(openLabel) { doLaunch(pkg, o.freeformWindows && !o.freeformOnTap) })
 
         val container = FrameLayout(this).apply {
             setOnClickListener { hideContextMenu() }
@@ -2184,18 +2201,12 @@ class SidebarOverlayService : Service() {
         private val handleColor: String = ""
     ) : Drawable() {
         private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = if (handleColor.isNotEmpty()) {
-                runCatching {
-                    val base = Color.parseColor(handleColor)
-                    val alpha = if (highlighted) 230 else 210
-                    Color.argb(alpha, Color.red(base), Color.green(base), Color.blue(base))
-                }.getOrElse { if (highlighted) Color.argb(230, 100, 100, 100) else Color.argb(210, 100, 100, 100) }
-            } else when {
-                highlighted && theme == "light" -> Color.argb(230, 160, 160, 160)
-                highlighted                     -> Color.argb(230, 80, 80, 80)
-                theme == "light"                -> Color.argb(210, 255, 251, 254)
-                else                            -> Color.argb(210, 28, 27, 31)
-            }
+            val roles = m3(theme == "light").second
+            val alpha = if (highlighted) 230 else 210
+            val base = handleColor.takeIf { it.isNotEmpty() }
+                ?.let { runCatching { Color.parseColor(it) }.getOrNull() }
+                ?: if (highlighted) roles.primary else roles.surfaceContainerHighest
+            color = ColorUtils.setAlphaComponent(base, alpha)
         }
         private val rect = RectF()
         override fun draw(canvas: Canvas) {

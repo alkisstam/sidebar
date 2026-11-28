@@ -1,9 +1,7 @@
-import { Ionicons } from "@expo/vector-icons";
+import { MaterialCommunityIcons } from "@expo/vector-icons";
 import { Image } from "expo-image";
-import { Stack } from "expo-router";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
-  ActivityIndicator,
   Alert,
   Animated,
   AppState,
@@ -14,29 +12,44 @@ import {
   PanResponder,
   Pressable,
   ScrollView,
-  Switch,
-  Text,
-  TextInput,
   View,
 } from "react-native";
 import DraggableFlatList, {
   RenderItemParams,
   ScaleDecorator,
 } from "react-native-draggable-flatlist";
+import {
+  ActivityIndicator,
+  Appbar,
+  BottomNavigation,
+  Button,
+  Card,
+  Divider,
+  Icon,
+  List,
+  Menu,
+  Searchbar,
+  SegmentedButtons,
+  Text,
+  TextInput,
+  TouchableRipple,
+} from "react-native-paper";
 import ColorPicker, { HueCircular, Panel1 } from "reanimated-color-picker";
 import Sidebar, { InstalledApp, OverlaySettings, PillSettings } from "../modules/sidebar";
+import { M3Switch } from "../src/components/M3Switch";
 import { SliderRow } from "../src/components/SliderRow";
-import { makeColors, makeStyles } from "../src/theme";
+import { BASELINE, makeStyles, useAppPaperTheme } from "../src/theme";
 import { useAppTheme } from "../src/ThemeContext";
 
 type Tab = "handle" | "behavior" | "control" | "apps";
 type FavItem = { key: string; name: string; icon: string | null };
+type IconName = keyof typeof MaterialCommunityIcons.glyphMap;
 
-const TABS: { id: Tab; label: string; icon: string }[] = [
-  { id: "handle", label: "Handle", icon: "options-outline" },
-  { id: "behavior", label: "Behavior", icon: "settings-outline" },
-  { id: "control", label: "Control", icon: "grid-outline" },
-  { id: "apps", label: "Apps", icon: "apps-outline" },
+const TABS: { key: Tab; title: string; focusedIcon: IconName; unfocusedIcon: IconName }[] = [
+  { key: "handle",   title: "Handle",   focusedIcon: "tune-variant",    unfocusedIcon: "tune-variant" },
+  { key: "behavior", title: "Behavior", focusedIcon: "cog",             unfocusedIcon: "cog-outline" },
+  { key: "control",  title: "Control",  focusedIcon: "view-grid",       unfocusedIcon: "view-grid-outline" },
+  { key: "apps",     title: "Apps",     focusedIcon: "apps",            unfocusedIcon: "apps" },
 ];
 
 const DEFAULT_PILL: PillSettings = {
@@ -72,22 +85,37 @@ const DEFAULT_OVERLAY: OverlaySettings = {
 };
 
 const CONTROL_TILES = [
-  { id: 'torch',      label: 'Torch',            key: 'showTorch',          icon: 'flashlight-outline'    },
-  { id: 'rotate',     label: 'Auto-rotate',      key: 'showAutoRotate',     icon: 'sync-outline'          },
-  { id: 'brightness', label: 'Auto-brightness',  key: 'showAutoBrightness', icon: 'contrast-outline'      },
-  { id: 'ringer',     label: 'Ringer mode',       key: 'showRingerMode',    icon: 'volume-medium-outline' },
-  { id: 'share',      label: 'Quick Share',       key: 'showQuickShare',    icon: 'share-social-outline'  },
-  { id: 'power',      label: 'Power menu',        key: 'showPower',         icon: 'power-outline'         },
-  { id: 'qr',         label: 'QR scanner',        key: 'showQr',            icon: 'qr-code-outline'       },
-  { id: 'dnd',        label: 'Do Not Disturb',    key: 'showDnd',           icon: 'moon-outline'          },
+  { id: 'torch',      label: 'Torch',            key: 'showTorch',          icon: 'flashlight'            },
+  { id: 'rotate',     label: 'Auto-rotate',      key: 'showAutoRotate',     icon: 'screen-rotation'       },
+  { id: 'brightness', label: 'Auto-brightness',  key: 'showAutoBrightness', icon: 'brightness-auto'       },
+  { id: 'ringer',     label: 'Ringer mode',       key: 'showRingerMode',    icon: 'volume-high'           },
+  { id: 'share',      label: 'Quick Share',       key: 'showQuickShare',    icon: 'share-variant-outline' },
+  { id: 'power',      label: 'Power menu',        key: 'showPower',         icon: 'power'                 },
+  { id: 'qr',         label: 'QR scanner',        key: 'showQr',            icon: 'qrcode-scan'           },
+  { id: 'dnd',        label: 'Do Not Disturb',    key: 'showDnd',           icon: 'minus-circle-outline'  },
 ] as const;
 
 const EXTRA_CONTROLS = [
-  { label: 'Brightness slider', key: 'showBrightnessSlider', icon: 'sunny-outline'  },
-  { label: 'Volume',            key: 'showVolume',           icon: 'options-outline' },
+  { label: 'Brightness slider', key: 'showBrightnessSlider', icon: 'brightness-6'  },
+  { label: 'Volume',            key: 'showVolume',           icon: 'tune-vertical' },
 ] as const;
 
 const ALL_CONTROLS = [...CONTROL_TILES, ...EXTRA_CONTROLS];
+
+const GESTURE_ACTIONS = [
+  { value: 'none',           label: 'Off'            },
+  { value: 'panel',          label: 'Panel'          },
+  { value: 'notifications',  label: 'Notifications'  },
+  { value: 'quick_settings', label: 'Quick Settings' },
+  { value: 'all_apps',       label: 'All Apps'       },
+] as const;
+
+const GESTURES = [
+  { key: 'gestureSwipeIn',   label: 'Swipe in'   },
+  { key: 'gestureSwipeUp',   label: 'Swipe up'   },
+  { key: 'gestureSwipeDown', label: 'Swipe down' },
+  { key: 'gestureDoubleTap', label: 'Double tap' },
+] as const;
 
 type TileKey = typeof CONTROL_TILES[number]['key'];
 type AllKey = typeof ALL_CONTROLS[number]['key'];
@@ -305,7 +333,8 @@ export default function Index() {
 
   const favSet = useMemo(() => new Set(listData.map(i => i.key)), [listData]);
 
-  const colors = useMemo(() => makeColors(appTheme), [appTheme]);
+
+  const { colors } = useAppPaperTheme();
 
   const s = useMemo(() => makeStyles(colors), [colors]);
 
@@ -327,9 +356,9 @@ export default function Index() {
             ? <Image source={{ uri: `data:image/png;base64,${item.icon}` }} style={s.favIcon} contentFit="contain" />
             : <View style={[s.favIcon, s.iconPlaceholder]} />
           }
-          <Text style={s.favName} numberOfLines={1}>{item.name}</Text>
+          <Text variant="bodyMedium" style={s.favName} numberOfLines={1}>{item.name}</Text>
           <Pressable onLongPress={drag} delayLongPress={150} style={s.dragHandle} hitSlop={8}>
-            <Ionicons name="reorder-three-outline" size={20} color={colors.subtext} />
+            <MaterialCommunityIcons name="drag-horizontal-variant" size={24} color={colors.onSurfaceVariant} />
           </Pressable>
         </View>
       </ScaleDecorator>
@@ -341,56 +370,102 @@ export default function Index() {
     ({ item }: { item: InstalledApp }) => {
       const selected = favSet.has(item.packageName);
       return (
-        <Pressable style={s.appCell} onPress={() => toggleFav(item)}>
-          <View style={s.appIconWrap}>
-            <Image
-              source={{ uri: `data:image/png;base64,${item.icon}` }}
-              style={s.appIcon}
-              contentFit="contain"
-            />
-            {selected && (
-              <View style={s.checkBadge}>
-                <Ionicons name="checkmark" size={9} color="#fff" />
-              </View>
-            )}
+        <TouchableRipple style={s.appCell} borderless onPress={() => toggleFav(item)}>
+          <View style={{ alignItems: "center" }}>
+            <View style={s.appIconWrap}>
+              <Image
+                source={{ uri: `data:image/png;base64,${item.icon}` }}
+                style={s.appIcon}
+                contentFit="contain"
+              />
+              {selected && (
+                <View style={s.checkBadge}>
+                  <MaterialCommunityIcons name="check" size={12} color={colors.onPrimary} />
+                </View>
+              )}
+            </View>
+            <Text variant="labelSmall" style={[s.appCellName, selected && s.appCellNameSelected]} numberOfLines={2}>
+              {item.name}
+            </Text>
           </View>
-          <Text style={[s.appCellName, selected && s.appCellNameSelected]} numberOfLines={2}>
-            {item.name}
-          </Text>
-        </Pressable>
+        </TouchableRipple>
       );
     },
-    [favSet, s, toggleFav]
+    [favSet, s, colors, toggleFav]
+  );
+
+  const switchRow = (
+    title: string,
+    value: boolean,
+    onValueChange: (v: boolean) => void,
+    description?: string,
+  ) => (
+    <List.Item
+      title={title}
+      description={description}
+      descriptionNumberOfLines={3}
+      onPress={() => onValueChange(!value)}
+      style={{ paddingHorizontal: 8 }}
+      right={() => <View style={{ justifyContent: "center" }}><M3Switch value={value} onValueChange={onValueChange} /></View>}
+    />
+  );
+
+  const permissionRow = (title: string, granted: boolean, missingText: string, onGrant: () => void) => (
+    <List.Item
+      title={title}
+      description={granted ? "Permission granted" : missingText}
+      style={{ paddingHorizontal: 8 }}
+      right={() => (
+        <View style={{ justifyContent: "center" }}>
+          {granted
+            ? <Icon source="check-circle" size={24} color={colors.primary} />
+            : <Button mode="contained-tonal" onPress={onGrant}>Grant</Button>}
+        </View>
+      )}
+    />
+  );
+
+  const navState = useMemo(
+    () => ({ index: TABS.findIndex(t => t.key === activeTab), routes: TABS }),
+    [activeTab],
   );
 
   return (
     <View style={s.root}>
-      <Stack.Screen options={{ title: "Sidebar" }} />
+      <Appbar.Header mode="small" style={{ backgroundColor: colors.surface }}>
+        <Appbar.Content title="Sidebar" />
+      </Appbar.Header>
 
       {permissionGranted === false && (
-        <View style={s.banner}>
-          <Text style={s.bannerTitle}>Overlay permission required</Text>
-          <Text style={s.bannerBody}>
-            This app needs {'"'}Display over other apps{'"'} permission to show the sidebar handle.
-          </Text>
-          <Pressable style={s.bannerBtn} onPress={Sidebar.requestOverlayPermission}>
-            <Text style={s.bannerBtnText}>Grant Permission</Text>
-          </Pressable>
-        </View>
+        <Card mode="contained" style={{ backgroundColor: colors.errorContainer, marginHorizontal: 16, marginBottom: 8, borderRadius: 28 }}>
+          <Card.Title
+            title="Overlay permission required"
+            titleVariant="titleMedium"
+            titleStyle={{ color: colors.onErrorContainer }}
+            left={props => <Icon {...props} source="alert-circle-outline" color={colors.onErrorContainer} />}
+          />
+          <Card.Content>
+            <Text variant="bodyMedium" style={{ color: colors.onErrorContainer }}>
+              This app needs {'"'}Display over other apps{'"'} permission to show the sidebar handle.
+            </Text>
+          </Card.Content>
+          <Card.Actions>
+            <Button mode="contained" onPress={Sidebar.requestOverlayPermission}>Grant permission</Button>
+          </Card.Actions>
+        </Card>
       )}
 
-      <View style={s.serviceCard}>
+      <Pressable style={s.serviceCard} onPress={() => permissionGranted && toggleService(!serviceEnabled)}>
         <View style={{ flex: 1 }}>
-          <Text style={s.rowLabel}>Sidebar Overlay</Text>
-          <Text style={s.rowSub}>Show pull-tab on screen edge</Text>
+          <Text variant="titleMedium" style={{ color: colors.onPrimaryContainer }}>Sidebar overlay</Text>
+          <Text variant="bodyMedium" style={{ color: colors.onPrimaryContainer, opacity: 0.8 }}>Show pull-tab on screen edge</Text>
         </View>
-        <Switch
+        <M3Switch
           value={serviceEnabled}
           onValueChange={toggleService}
           disabled={!permissionGranted}
-          trackColor={{ true: colors.tint }}
         />
-      </View>
+      </Pressable>
 
       <Animated.View style={{ flex: 1, transform: [{ translateX: slideAnim }] }} {...swipeResponder.panHandlers}>
 
@@ -399,64 +474,61 @@ export default function Index() {
           <ScrollView style={s.scroll} contentContainerStyle={s.scrollContent}>
             <View style={s.section}>
               <View style={s.settingRow}>
-                <Text style={s.settingLabel}>Side</Text>
-                <View style={s.segmented}>
-                  {(["left", "right", "both"] as const).map(side => (
-                    <Pressable
-                      key={side}
-                      style={[s.segBtn, pill.side === side && s.segBtnActive]}
-                      onPress={() => setPill(p => ({ ...p, side }))}
-                    >
-                      <Text style={[s.segBtnText, pill.side === side && s.segBtnTextActive]}>
-                        {side.charAt(0).toUpperCase() + side.slice(1)}
-                      </Text>
-                    </Pressable>
-                  ))}
-                </View>
+                <Text variant="bodyLarge" style={s.settingLabel}>Side</Text>
+                <SegmentedButtons
+                  style={{ flex: 1 }}
+                  density="small"
+                  value={pill.side}
+                  onValueChange={v => setPill(p => ({ ...p, side: v as PillSettings["side"] }))}
+                  buttons={[
+                    { value: "left", label: "Left" },
+                    { value: "right", label: "Right" },
+                    { value: "both", label: "Both" },
+                  ]}
+                />
               </View>
-              <View style={s.separator} />
+              <Divider style={s.divider} />
               <View style={s.settingRow}>
-                <Text style={s.settingLabel}>Theme</Text>
-                <View style={s.segmented}>
-                  {(["dark", "light", "system"] as const).map(t => (
-                    <Pressable
-                      key={t}
-                      style={[s.segBtn, themeChoice === t && s.segBtnActive]}
-                      onPress={() => {
-                        setThemeChoice(t);
-                        const resolved = t === 'system' ? appTheme : t;
-                        setPill(p => ({ ...p, theme: resolved, themeChoice: t }));
-                      }}
-                    >
-                      <Text style={[s.segBtnText, themeChoice === t && s.segBtnTextActive]}>
-                        {t === 'system' ? 'System' : t.charAt(0).toUpperCase() + t.slice(1)}
-                      </Text>
-                    </Pressable>
-                  ))}
-                </View>
+                <Text variant="bodyLarge" style={s.settingLabel}>Theme</Text>
+                <SegmentedButtons
+                  style={{ flex: 1 }}
+                  density="small"
+                  value={themeChoice}
+                  onValueChange={v => {
+                    const t = v as typeof themeChoice;
+                    setThemeChoice(t);
+                    const resolved = t === 'system' ? appTheme : t;
+                    setPill(p => ({ ...p, theme: resolved, themeChoice: t }));
+                  }}
+                  buttons={[
+                    { value: "dark", label: "Dark" },
+                    { value: "light", label: "Light" },
+                    { value: "system", label: "System" },
+                  ]}
+                />
               </View>
-              <View style={s.separator} />
-              <View style={[s.settingRow, { alignItems: "flex-start", paddingTop: 14, paddingBottom: 14 }]}>
-                <Text style={[s.settingLabel, { paddingTop: 5 }]}>Color</Text>
+              <Divider style={s.divider} />
+              <View style={[s.settingRow, { alignItems: "flex-start" }]}>
+                <Text variant="bodyLarge" style={[s.settingLabel, { paddingTop: 6 }]}>Color</Text>
                 <View style={{ flex: 1 }}>
-                  <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 10 }}>
+                  <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
                     {PANEL_COLORS.map(c => {
                       const sel = pill.panelColor === c.key;
                       return (
-                        <Pressable key={c.key} onPress={() => { setPill(p => ({ ...p, panelColor: c.key })); setShowHexInput(false); }}>
-                          <View style={{
-                            width: 34, height: 34, borderRadius: 17,
-                            borderWidth: 2.5,
-                            borderColor: sel ? colors.primary : "transparent",
-                            justifyContent: "center", alignItems: "center",
-                          }}>
+                        <Pressable
+                          key={c.key}
+                          accessibilityLabel={c.key === "" ? "Theme color" : c.key}
+                          onPress={() => { setPill(p => ({ ...p, panelColor: c.key })); setShowHexInput(false); }}
+                        >
+                          <View style={[s.swatchRing, { borderColor: sel ? colors.primary : "transparent" }]}>
                             {c.key === "" ? (
-                              <View style={{ width: 26, height: 26, borderRadius: 13, overflow: "hidden", flexDirection: "row" }}>
-                                <View style={{ flex: 1, backgroundColor: "#1C1B1F" }} />
-                                <View style={{ flex: 1, backgroundColor: "#FFFBFE" }} />
+                              <View style={[s.swatch, { flexDirection: "row" }]}>
+                                <View style={{ flex: 1, backgroundColor: BASELINE.dark.surfaceContainer }} />
+                                <View style={{ flex: 1, backgroundColor: colors.primary }} />
+                                <View style={{ flex: 1, backgroundColor: BASELINE.light.surfaceContainer }} />
                               </View>
                             ) : (
-                              <View style={{ width: 26, height: 26, borderRadius: 13, backgroundColor: c.key }} />
+                              <View style={[s.swatch, { backgroundColor: c.key }]} />
                             )}
                           </View>
                         </Pressable>
@@ -466,18 +538,16 @@ export default function Index() {
                     {(() => {
                       const isCustom = pill.panelColor !== "" && !PANEL_COLORS.some(c => c.key === pill.panelColor);
                       return (
-                        <Pressable onPress={() => { setHexInput(isCustom ? pill.panelColor : ""); setShowHexInput(v => !v); }}>
-                          <View style={{
-                            width: 34, height: 34, borderRadius: 17,
-                            borderWidth: 2.5,
-                            borderColor: isCustom ? colors.primary : "transparent",
-                            justifyContent: "center", alignItems: "center",
-                          }}>
+                        <Pressable
+                          accessibilityLabel="Custom color"
+                          onPress={() => { setHexInput(isCustom ? pill.panelColor : ""); setShowHexInput(v => !v); }}
+                        >
+                          <View style={[s.swatchRing, { borderColor: isCustom ? colors.primary : "transparent" }]}>
                             {isCustom ? (
-                              <View style={{ width: 26, height: 26, borderRadius: 13, backgroundColor: pill.panelColor }} />
+                              <View style={[s.swatch, { backgroundColor: pill.panelColor }]} />
                             ) : (
-                              <View style={{ width: 26, height: 26, borderRadius: 13, backgroundColor: colors.surfaceContainerHigh, justifyContent: "center", alignItems: "center" }}>
-                                <Ionicons name="pencil-outline" size={13} color={colors.subtext} />
+                              <View style={[s.swatch, { backgroundColor: colors.surfaceContainerHighest, justifyContent: "center", alignItems: "center" }]}>
+                                <MaterialCommunityIcons name="pencil-outline" size={14} color={colors.onSurfaceVariant} />
                               </View>
                             )}
                           </View>
@@ -488,7 +558,7 @@ export default function Index() {
                   {showHexInput && (
                     <View style={{ marginTop: 12 }}>
                       <ColorPicker
-                        value={/^#[0-9A-Fa-f]{6}$/.test(pill.panelColor) ? pill.panelColor : '#6750A4'}
+                        value={/^#[0-9A-Fa-f]{6}$/.test(pill.panelColor) ? pill.panelColor : colors.primary}
                         onChangeJS={({ hex }) => setHexInput(hex.toUpperCase())}
                         onCompleteJS={({ hex }) => {
                           const h = hex.toUpperCase();
@@ -502,43 +572,40 @@ export default function Index() {
                       </ColorPicker>
                       <View style={{ flexDirection: "row", alignItems: "center", marginTop: 10, gap: 8 }}>
                         <TextInput
+                          mode="outlined"
+                          dense
+                          label="Hex"
                           value={hexInput}
                           onChangeText={setHexInput}
                           placeholder="#RRGGBB"
-                          placeholderTextColor={colors.subtext}
                           autoCapitalize="characters"
                           maxLength={7}
-                          style={[s.search, { flex: 1, marginHorizontal: 0, marginBottom: 0, paddingVertical: 8 }]}
+                          style={{ flex: 1, backgroundColor: colors.surfaceContainer }}
                           onSubmitEditing={applyHex}
                         />
-                        <Pressable
-                          style={s.grantBtn}
-                          onPress={applyHex}
-                        >
-                          <Text style={s.grantBtnText}>Apply</Text>
-                        </Pressable>
+                        <Button mode="contained-tonal" onPress={applyHex}>Apply</Button>
                       </View>
                     </View>
                   )}
                 </View>
               </View>
-              <View style={s.separator} />
+              <Divider style={s.divider} />
               <SliderRow label="Position" min={0} max={1} step={0.01}
                 value={pill.position} display={pill.position.toFixed(2)}
                 leftEdge="Top" rightEdge="Bot"
                 onChange={v => setPill(p => ({ ...p, position: v }))}
                 colors={colors} s={s} />
-              <View style={s.separator} />
+              <Divider style={s.divider} />
               <SliderRow label="Height" min={40} max={200} step={1}
                 value={pill.height} display={`${Math.round(pill.height)}`}
                 onChange={v => setPill(p => ({ ...p, height: Math.round(v) }))}
                 colors={colors} s={s} />
-              <View style={s.separator} />
+              <Divider style={s.divider} />
               <SliderRow label="Width" min={2} max={40} step={1}
                 value={pill.width} display={`${Math.round(pill.width)}`}
                 onChange={v => setPill(p => ({ ...p, width: Math.round(v) }))}
                 colors={colors} s={s} />
-              <View style={s.separator} />
+              <Divider style={s.divider} />
               <SliderRow label="Opacity" min={0} max={1} step={0.05}
                 value={pill.opacity} display={pill.opacity.toFixed(2)}
                 onChange={v => setPill(p => ({ ...p, opacity: parseFloat(v.toFixed(2)) }))}
@@ -551,184 +618,107 @@ export default function Index() {
         <View style={{ display: activeTab === "behavior" ? "flex" : "none", flex: 1 }}>
           <ScrollView style={s.scroll} contentContainerStyle={s.scrollContent}>
             <View style={s.section}>
-              <View style={s.row}>
-                <View style={{ flex: 1 }}>
-                  <Text style={s.rowLabel}>Auto-hide in fullscreen</Text>
-                  <Text style={s.rowSub}>Hide pull-tab when an app is fullscreen</Text>
-                </View>
-                <Switch
-                  value={overlay.autoHideFullscreen}
-                  onValueChange={v => setOverlay(p => ({ ...p, autoHideFullscreen: v }))}
-                  trackColor={{ true: colors.tint }}
-                />
-              </View>
-              <View style={s.separator} />
-              <View style={s.row}>
-                <Text style={[s.rowLabel, { flex: 1 }]}>Show app labels</Text>
-                <Switch
-                  value={overlay.showLabels}
-                  onValueChange={v => setOverlay(p => ({ ...p, showLabels: v }))}
-                  trackColor={{ true: colors.tint }}
-                />
-              </View>
-              <View style={s.separator} />
-              <View style={s.row}>
-                <View style={{ flex: 1 }}>
-                  <Text style={s.rowLabel}>Recent apps</Text>
-                  <Text style={s.rowSub}>Show 4 most recently used apps at the top of the panel (requires Usage Access)</Text>
-                </View>
-                <Switch
-                  value={overlay.showRecentApps}
-                  onValueChange={v => {
-                    if (v && !usagePerm) {
-                      Sidebar.requestUsageAccessPermission();
+              {switchRow("Auto-hide in fullscreen", overlay.autoHideFullscreen,
+                v => setOverlay(p => ({ ...p, autoHideFullscreen: v })),
+                "Hide pull-tab when an app is fullscreen")}
+              <Divider style={s.divider} />
+              {switchRow("Show app labels", overlay.showLabels,
+                v => setOverlay(p => ({ ...p, showLabels: v })))}
+              <Divider style={s.divider} />
+              {switchRow("Recent apps", overlay.showRecentApps,
+                v => {
+                  if (v && !usagePerm) {
+                    Sidebar.requestUsageAccessPermission();
+                    return;
+                  }
+                  setOverlay(p => ({ ...p, showRecentApps: v }));
+                },
+                "Show 4 most recently used apps at the top of the panel (requires Usage Access)")}
+              <Divider style={s.divider} />
+              {switchRow("Show keyboard on All Apps", overlay.showKeyboardOnAllApps,
+                v => setOverlay(p => ({ ...p, showKeyboardOnAllApps: v })),
+                "Auto-focus the search field and pop up the keyboard when All Apps opens")}
+              <Divider style={s.divider} />
+              {switchRow("Open apps in freeform windows", overlay.freeformWindows,
+                async v => {
+                  if (v) {
+                    const status = await Sidebar.hasShizukuPermission();
+                    if (status === 'not_running') {
+                      Alert.alert('Shizuku not running', 'Start Shizuku, then turn this on again.');
                       return;
                     }
-                    setOverlay(p => ({ ...p, showRecentApps: v }));
-                  }}
-                  trackColor={{ true: colors.tint }}
-                />
-              </View>
-              <View style={s.separator} />
-              <View style={s.row}>
-                <View style={{ flex: 1 }}>
-                  <Text style={s.rowLabel}>Show keyboard on All Apps</Text>
-                  <Text style={s.rowSub}>Auto-focus the search field and pop up the keyboard when All Apps opens</Text>
-                </View>
-                <Switch
-                  value={overlay.showKeyboardOnAllApps}
-                  onValueChange={v => setOverlay(p => ({ ...p, showKeyboardOnAllApps: v }))}
-                  trackColor={{ true: colors.tint }}
-                />
-              </View>
-              <View style={s.separator} />
-              <View style={s.row}>
-                <View style={{ flex: 1 }}>
-                  <Text style={s.rowLabel}>Open apps in freeform windows</Text>
-                  <Text style={s.rowSub}>Launch apps as floating windows via Shizuku</Text>
-                </View>
-                <Switch
-                  value={overlay.freeformWindows}
-                  onValueChange={async v => {
-                    if (v) {
-                      const status = await Sidebar.hasShizukuPermission();
-                      if (status === 'not_running') {
-                        Alert.alert('Shizuku not running', 'Start Shizuku, then turn this on again.');
-                        return;
-                      }
-                      if (status !== 'granted') {
-                        await Sidebar.requestShizukuPermission();
-                        Alert.alert('Shizuku permission needed', 'Allow access in the Shizuku prompt, then turn this on again.');
-                        return;
-                      }
+                    if (status !== 'granted') {
+                      await Sidebar.requestShizukuPermission();
+                      Alert.alert('Shizuku permission needed', 'Allow access in the Shizuku prompt, then turn this on again.');
+                      return;
                     }
-                    setOverlay(p => ({ ...p, freeformWindows: v }));
-                  }}
-                  trackColor={{ true: colors.tint }}
-                />
-              </View>
+                  }
+                  setOverlay(p => ({ ...p, freeformWindows: v }));
+                },
+                "Launch apps as floating windows via Shizuku")}
               {overlay.freeformWindows && (
                 <>
-                  <View style={s.separator} />
-                  <View style={s.row}>
-                    <View style={{ flex: 1 }}>
-                      <Text style={s.rowLabel}>Open in freeform on tap</Text>
-                      <Text style={s.rowSub}>Off: tap opens fullscreen, long-press to open floating</Text>
-                    </View>
-                    <Switch
-                      value={overlay.freeformOnTap}
-                      onValueChange={v => setOverlay(p => ({ ...p, freeformOnTap: v }))}
-                      trackColor={{ true: colors.tint }}
-                    />
-                  </View>
+                  <Divider style={s.divider} />
+                  {switchRow("Open in freeform on tap", overlay.freeformOnTap,
+                    v => setOverlay(p => ({ ...p, freeformOnTap: v })),
+                    "Off: tap opens fullscreen, long-press to open floating")}
                 </>
               )}
-              <View style={s.separator} />
-              <View style={s.row}>
-                <Text style={[s.rowLabel, { flex: 1 }]}>Vibration feedback</Text>
-                <Switch
-                  value={overlay.vibration}
-                  onValueChange={v => setOverlay(p => ({ ...p, vibration: v }))}
-                  trackColor={{ true: colors.tint }}
-                />
-              </View>
-              <View style={s.separator} />
-              <View style={s.row}>
-                <Text style={[s.rowLabel, { flex: 1 }]}>Panel outline</Text>
-                <Switch
-                  value={overlay.panelOutline}
-                  onValueChange={v => setOverlay(p => ({ ...p, panelOutline: v }))}
-                  trackColor={{ true: colors.tint }}
-                />
-              </View>
-              <View style={s.separator} />
+              <Divider style={s.divider} />
+              {switchRow("Vibration feedback", overlay.vibration,
+                v => setOverlay(p => ({ ...p, vibration: v })))}
+              <Divider style={s.divider} />
+              {switchRow("Panel outline", overlay.panelOutline,
+                v => setOverlay(p => ({ ...p, panelOutline: v })))}
+              <Divider style={s.divider} />
               <SliderRow label="Sensitivity" min={8} max={48} step={1}
                 value={overlay.sensitivity} display={`${overlay.sensitivity}`}
                 leftEdge="High" rightEdge="Low"
                 onChange={v => setOverlay(p => ({ ...p, sensitivity: Math.round(v) }))}
                 colors={colors} s={s} />
-              <View style={s.separator} />
-              <View style={s.row}>
-                <Text style={[s.rowLabel, { flex: 1 }]}>Pill gestures</Text>
-                <Switch
-                  value={overlay.gesturesEnabled}
-                  onValueChange={v => setOverlay(p => ({ ...p, gesturesEnabled: v }))}
-                  trackColor={{ true: colors.tint }}
-                />
-              </View>
-              {overlay.gesturesEnabled && (
-                ([
-                  { key: 'gestureSwipeIn',   label: 'Swipe in'   },
-                  { key: 'gestureSwipeUp',   label: 'Swipe up'   },
-                  { key: 'gestureSwipeDown', label: 'Swipe down' },
-                  { key: 'gestureDoubleTap', label: 'Double tap' },
-                ] as const).map(({ key, label }, i, arr) => {
-                  const ACTIONS = [
-                    { value: 'none',          label: 'Off'           },
-                    { value: 'panel',         label: 'Panel'         },
-                    { value: 'notifications', label: 'Notifications' },
-                    { value: 'quick_settings',label: 'Quick Settings'},
-                    { value: 'all_apps',      label: 'All Apps'      },
-                  ] as const;
-                  const current = ACTIONS.find(a => a.value === overlay[key])?.label ?? 'Off';
-                  const isOpen = gestureMenuOpen === key;
-                  return (
-                    <View key={key}>
-                      <View style={s.separator} />
-                      <Pressable style={s.row} onPress={() => setGestureMenuOpen(isOpen ? null : key)}>
-                        <Text style={[s.rowLabel, { flex: 1, paddingStart: 16 }]}>{label}</Text>
-                        <Text style={[s.rowSub, { marginRight: 6 }]}>{current}</Text>
-                        <Ionicons
-                          name={isOpen ? 'chevron-up' : 'chevron-down'}
-                          size={16} color={colors.subtext}
-                        />
-                      </Pressable>
-                      {isOpen && (
-                        <View style={{
-                          marginHorizontal: 16, marginBottom: 8,
-                          backgroundColor: colors.surfaceContainerHigh,
-                          borderRadius: 12, overflow: 'hidden',
-                        }}>
-                          {ACTIONS.map((a, ai) => (
-                            <View key={a.value}>
-                              {ai > 0 && <View style={[s.separator, { marginLeft: 0 }]} />}
-                              <Pressable
-                                style={[s.row, overlay[key] === a.value && { backgroundColor: colors.secondaryContainer }]}
-                                onPress={() => { setOverlay(p => ({ ...p, [key]: a.value })); setGestureMenuOpen(null); }}
-                              >
-                                <Text style={[s.rowLabel, { flex: 1 }]}>{a.label}</Text>
-                                {overlay[key] === a.value && (
-                                  <Ionicons name="checkmark" size={18} color={colors.primary} />
-                                )}
-                              </Pressable>
+            </View>
+
+            <View style={s.section}>
+              {switchRow("Pill gestures", overlay.gesturesEnabled,
+                v => setOverlay(p => ({ ...p, gesturesEnabled: v })))}
+              {overlay.gesturesEnabled && GESTURES.map(({ key, label }) => {
+                const current = GESTURE_ACTIONS.find(a => a.value === overlay[key])?.label ?? 'Off';
+                return (
+                  <View key={key}>
+                    <Divider style={s.divider} />
+                    <Menu
+                      visible={gestureMenuOpen === key}
+                      onDismiss={() => setGestureMenuOpen(null)}
+                      anchorPosition="bottom"
+                      contentStyle={{ backgroundColor: colors.surfaceContainer }}
+                      style={{ marginLeft: 180 }}
+                      anchor={
+                        <List.Item
+                          title={label}
+                          style={{ paddingHorizontal: 8, paddingLeft: 24 }}
+                          onPress={() => setGestureMenuOpen(key)}
+                          right={() => (
+                            <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
+                              <Text variant="labelLarge" style={{ color: colors.primary }}>{current}</Text>
+                              <Icon source="menu-down" size={24} color={colors.onSurfaceVariant} />
                             </View>
-                          ))}
-                        </View>
-                      )}
-                    </View>
-                  );
-                })
-              )}
+                          )}
+                        />
+                      }
+                    >
+                      {GESTURE_ACTIONS.map(a => (
+                        <Menu.Item
+                          key={a.value}
+                          title={a.label}
+                          trailingIcon={overlay[key] === a.value ? "check" : undefined}
+                          titleStyle={overlay[key] === a.value ? { color: colors.primary } : undefined}
+                          onPress={() => { setOverlay(p => ({ ...p, [key]: a.value })); setGestureMenuOpen(null); }}
+                        />
+                      ))}
+                    </Menu>
+                  </View>
+                );
+              })}
             </View>
           </ScrollView>
         </View>
@@ -737,28 +727,30 @@ export default function Index() {
         <View style={{ display: activeTab === "control" ? "flex" : "none", flex: 1 }}>
           <ScrollView style={s.scroll} contentContainerStyle={s.scrollContent}>
             <View style={s.section}>
-              <Text style={s.sectionTitle}>Quick Controls</Text>
               {/* Quick controls header — enable toggle + expand/collapse */}
-              <Pressable style={s.row} onPress={toggleQuickControls}>
-                <Text style={[s.rowLabel, { flex: 1 }]}>Enable Quick Controls</Text>
-                <View onStartShouldSetResponder={() => true}>
-                  <Switch
-                    value={overlay.quickControlsEnabled}
-                    onValueChange={v => setOverlay(p => ({ ...p, quickControlsEnabled: v }))}
-                    trackColor={{ true: colors.tint }}
-                  />
-                </View>
-                <Animated.View style={{
-                  marginLeft: 8,
-                  transform: [{ rotate: expandAnim.interpolate({ inputRange: [0, 1], outputRange: ['0deg', '180deg'] }) }],
-                }}>
-                  <Ionicons name="chevron-down" size={18} color={colors.subtext} />
-                </Animated.View>
-              </Pressable>
+              <List.Item
+                title="Quick Controls"
+                titleStyle={{ fontWeight: "500" }}
+                onPress={toggleQuickControls}
+                style={{ paddingHorizontal: 8 }}
+                right={() => (
+                  <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+                    <M3Switch
+                      value={overlay.quickControlsEnabled}
+                      onValueChange={v => setOverlay(p => ({ ...p, quickControlsEnabled: v }))}
+                    />
+                    <Animated.View style={{
+                      transform: [{ rotate: expandAnim.interpolate({ inputRange: [0, 1], outputRange: ['0deg', '180deg'] }) }],
+                    }}>
+                      <Icon source="chevron-down" size={24} color={colors.onSurfaceVariant} />
+                    </Animated.View>
+                  </View>
+                )}
+              />
               {/* Animated accordion body */}
               <Animated.View style={{ overflow: 'hidden', maxHeight: expandAnim.interpolate({ inputRange: [0, 1], outputRange: [0, 2000] }) }}>
-                <View style={s.separator} />
-                <Text style={s.sectionTitle}>Active Controls</Text>
+                <Divider style={s.divider} />
+                <Text variant="titleSmall" style={s.sectionTitle}>Active controls · long-press to reorder</Text>
                 <DraggableFlatList
                   horizontal
                   data={orderedTiles.filter(t => overlay[t.key as TileKey])}
@@ -770,9 +762,9 @@ export default function Index() {
                     <ScaleDecorator>
                       <Pressable onLongPress={drag} delayLongPress={150} style={[s.controlCell, isActive && s.controlCellActive]}>
                         <View style={s.controlIconCircle}>
-                          <Ionicons name={item.icon as any} size={22} color={colors.onPrimaryContainer} />
+                          <MaterialCommunityIcons name={item.icon} size={24} color={colors.onPrimaryContainer} />
                         </View>
-                        <Text style={s.controlCellLabel} numberOfLines={1}>{item.label}</Text>
+                        <Text variant="labelSmall" style={s.controlCellLabel} numberOfLines={1}>{item.label}</Text>
                       </Pressable>
                     </ScaleDecorator>
                   )}
@@ -781,8 +773,8 @@ export default function Index() {
                     setOverlay(p => ({ ...p, controlTilesOrder: [...data.map(t => t.id), ...disabledIds] }));
                   }}
                 />
-                <View style={s.separator} />
-                <Text style={s.sectionTitle}>All Controls</Text>
+                <Divider style={s.divider} />
+                <Text variant="titleSmall" style={s.sectionTitle}>All controls</Text>
                 <View style={s.controlGrid}>
                   {ALL_CONTROLS.map(item => {
                     const enabled = !!overlay[item.key as AllKey];
@@ -790,86 +782,46 @@ export default function Index() {
                       <Pressable
                         key={item.key}
                         style={s.controlGridCell}
+                        accessibilityRole="checkbox"
+                        accessibilityState={{ checked: enabled }}
                         onPress={() => setOverlay(p => ({ ...p, [item.key]: !enabled }))}
                       >
                         <View style={[s.controlIconCircle, !enabled && s.controlIconCircleOff]}>
-                          <Ionicons name={item.icon as any} size={22} color={enabled ? colors.onPrimaryContainer : colors.subtext} />
+                          <MaterialCommunityIcons name={item.icon} size={24} color={enabled ? colors.onPrimaryContainer : colors.onSurfaceVariant} />
                           {enabled && (
                             <View style={s.checkBadge}>
-                              <Ionicons name="checkmark" size={9} color="#fff" />
+                              <MaterialCommunityIcons name="check" size={12} color={colors.onPrimary} />
                             </View>
                           )}
                         </View>
-                        <Text style={s.controlCellLabel} numberOfLines={1}>{item.label}</Text>
+                        <Text variant="labelSmall" style={s.controlCellLabel} numberOfLines={1}>{item.label}</Text>
                       </Pressable>
                     );
                   })}
                 </View>
               </Animated.View>
             </View>
-            {(() => {
-              const granted = [permissionGranted, dndPerm, writePerm, usagePerm].filter(Boolean).length;
-              return (
-                <Text style={s.permCount}>{granted} / 4 permissions granted</Text>
-              );
-            })()}
+
             <View style={s.section}>
-              <View style={s.row}>
-                <View style={{ flex: 1 }}>
-                  <Text style={s.rowLabel}>Display over other apps</Text>
-                  <Text style={s.rowSub}>{permissionGranted ? "Permission granted" : "Required to show the sidebar handle"}</Text>
-                </View>
-                {permissionGranted
-                  ? <Ionicons name="checkmark-circle" size={20} color={colors.primary} />
-                  : <Pressable style={s.grantBtn} onPress={Sidebar.requestOverlayPermission}>
-                    <Text style={s.grantBtnText}>Grant</Text>
-                  </Pressable>
-                }
-              </View>
-              <View style={s.separator} />
-              <View style={s.row}>
-                <View style={{ flex: 1 }}>
-                  <Text style={s.rowLabel}>Do Not Disturb</Text>
-                  <Text style={s.rowSub}>{dndPerm ? "Permission granted" : "Required for DND control tile"}</Text>
-                </View>
-                {dndPerm
-                  ? <Ionicons name="checkmark-circle" size={20} color={colors.primary} />
-                  : <Pressable style={s.grantBtn} onPress={Sidebar.requestDndPermission}>
-                    <Text style={s.grantBtnText}>Grant</Text>
-                  </Pressable>
-                }
-              </View>
-              <View style={s.separator} />
-              <View style={s.row}>
-                <View style={{ flex: 1 }}>
-                  <Text style={s.rowLabel}>Auto-rotate & Brightness</Text>
-                  <Text style={s.rowSub}>{writePerm ? "Permission granted" : "Required to modify system settings"}</Text>
-                </View>
-                {writePerm
-                  ? <Ionicons name="checkmark-circle" size={20} color={colors.primary} />
-                  : <Pressable style={s.grantBtn} onPress={Sidebar.requestWriteSettingsPermission}>
-                    <Text style={s.grantBtnText}>Grant</Text>
-                  </Pressable>
-                }
-              </View>
-              <View style={s.separator} />
-              <View style={s.row}>
-                <View style={{ flex: 1 }}>
-                  <Text style={s.rowLabel}>Usage Access</Text>
-                  <Text style={s.rowSub}>{usagePerm ? "Permission granted" : "Required for Recent apps"}</Text>
-                </View>
-                {usagePerm
-                  ? <Ionicons name="checkmark-circle" size={20} color={colors.primary} />
-                  : <Pressable style={s.grantBtn} onPress={Sidebar.requestUsageAccessPermission}>
-                    <Text style={s.grantBtnText}>Grant</Text>
-                  </Pressable>
-                }
-              </View>
+              {(() => {
+                const granted = [permissionGranted, dndPerm, writePerm, usagePerm].filter(Boolean).length;
+                return (
+                  <List.Subheader style={{ color: colors.primary }}>
+                    {`Permissions · ${granted} of 4 granted`}
+                  </List.Subheader>
+                );
+              })()}
+              {permissionRow("Display over other apps", !!permissionGranted, "Required to show the sidebar handle", Sidebar.requestOverlayPermission)}
+              <Divider style={s.divider} />
+              {permissionRow("Do Not Disturb", dndPerm, "Required for DND control tile", Sidebar.requestDndPermission)}
+              <Divider style={s.divider} />
+              {permissionRow("Auto-rotate & Brightness", writePerm, "Required to modify system settings", Sidebar.requestWriteSettingsPermission)}
+              <Divider style={s.divider} />
+              {permissionRow("Usage Access", usagePerm, "Required for Recent apps", Sidebar.requestUsageAccessPermission)}
             </View>
-            <Pressable style={[s.saveBtn, s.openSettingsBtn]} onPress={() => Linking.openSettings()}>
-              <Ionicons name="settings-outline" size={16} color={colors.onPrimary} style={{ marginRight: 8 }} />
-              <Text style={s.saveBtnText}>Open App Settings</Text>
-            </Pressable>
+            <Button mode="contained" icon="cog-outline" onPress={() => Linking.openSettings()}>
+              Open app settings
+            </Button>
           </ScrollView>
         </View>
 
@@ -878,16 +830,15 @@ export default function Index() {
           <View style={s.appsPane}>
             {/* Left: all apps grid */}
             <View style={s.appsLeft}>
-              <TextInput
+              <Searchbar
                 style={s.search}
-                placeholder="Search apps…"
-                placeholderTextColor={colors.subtext}
+                placeholder="Search apps"
                 value={query}
                 onChangeText={setQuery}
-                clearButtonMode="while-editing"
+                elevation={0}
               />
               {appsLoading ? (
-                <ActivityIndicator style={{ marginTop: 32 }} color={colors.tint} />
+                <ActivityIndicator style={{ marginTop: 32 }} />
               ) : (
                 <FlatList
                   data={filteredApps}
@@ -905,7 +856,7 @@ export default function Index() {
 
             {/* Right: favorites */}
             <View style={s.appsRight}>
-              <Text style={s.favHeader}>Favorites</Text>
+              <Text variant="titleSmall" style={s.favHeader}>Favorites</Text>
               <DraggableFlatList
                 data={listData}
                 keyExtractor={item => item.key}
@@ -914,16 +865,18 @@ export default function Index() {
                 containerStyle={{ flex: 1 }}
                 showsVerticalScrollIndicator={false}
                 ListEmptyComponent={
-                  <Text style={s.favEmpty}>Tap apps on the left to add.</Text>
+                  <Text variant="bodyMedium" style={s.favEmpty}>Tap apps on the left to add.</Text>
                 }
               />
-              <Pressable
-                style={[s.saveBtn, s.saveBtnCompact, appsSaving && s.saveBtnDisabled]}
+              <Button
+                mode="contained"
+                style={s.saveBtn}
                 onPress={saveFavs}
+                loading={appsSaving}
                 disabled={appsSaving}
               >
-                <Text style={s.saveBtnText}>{appsSaving ? "Saving…" : "Save"}</Text>
-              </Pressable>
+                {appsSaving ? "Saving…" : "Save"}
+              </Button>
             </View>
           </View>
         </View>}
@@ -931,23 +884,11 @@ export default function Index() {
       </Animated.View>
 
       {/* M3 Navigation Bar */}
-      <View style={s.tabBar}>
-        {TABS.map(tab => (
-          <Pressable key={tab.id} style={s.tabItem} onPress={() => changeTab(tab.id)}>
-            <View style={[s.navIndicator, activeTab === tab.id && s.navIndicatorActive]}>
-              <Ionicons
-                name={tab.icon as any}
-                size={22}
-                color={activeTab === tab.id ? colors.onPrimaryContainer : colors.subtext}
-              />
-              <Text style={[s.tabLabel, activeTab === tab.id && s.tabLabelActive]}>
-                {tab.label}
-              </Text>
-            </View>
-          </Pressable>
-        ))}
-      </View>
+      <BottomNavigation.Bar
+        navigationState={navState}
+        onTabPress={({ route }) => changeTab(route.key as Tab)}
+        style={{ backgroundColor: colors.surfaceContainer }}
+      />
     </View>
   );
 }
-
