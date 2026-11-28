@@ -1,6 +1,13 @@
 <resources>
   <color name="splashscreen_background">#ffffff</color>
   <color name="iconBackground">#E6F4FE</color>
-  <color name="colorPrimary">#023c69</color>
+  <color name="colorPrimary">#6750A4</color>
   <color name="colorPrimaryDark">#ffffff</color>
+  <!-- M3 baseline fallback (light) -->
+  <color name="m3_sys_primary">#6750A4</color>
+  <color name="m3_sys_on_primary">#FFFFFF</color>
+  <color name="m3_sys_primary_container">#EADDFF</color>
+  <color name="m3_sys_on_primary_container">#21005D</color>
+  <color name="m3_sys_secondary_container">#E8DEF8</color>
+  <color name="m3_sys_on_secondary_container">#1D192B</color>
 </resources>

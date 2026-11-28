@@ -1,5 +1,20 @@
 # Changelog
 
+## [3.0.0] - 2026-11-28
+
+### Changed
+
+- The whole app now follows Material 3, with Material You dynamic color: on Android 12+ the settings screen and the overlay take their colors from the wallpaper; older versions use the M3 baseline palette
+- Settings screen rebuilt on react-native-paper (MD3): top app bar, navigation bar, segmented buttons, lists, tonal/filled buttons, search bar, outlined text field and a dropdown menu for gesture actions
+- M3 switches and sliders on the settings screen
+- Overlay panels (panel, controls, volume, All Apps, long-press menu) are now Material cards using the M3 surface-container colors, shapes and type scale
+- Control tiles are Material cards that turn primary when on
+- Volume and brightness use the Material 3 slider
+- All Apps has an M3 search bar and close button
+- Freeform title bar uses M3 colors and Material icon buttons
+- The panel outline is now the M3 outline color (1dp) instead of neon green
+- A custom panel color still sets the panel background; text and tile colors adapt to its brightness
+
 ## [2.2.0] - 2026-11-12
 
 ### Added

@@ -4,6 +4,21 @@
     <item name="android:editTextBackground">@drawable/rn_edit_text_material</item>
     <item name="colorPrimary">@color/colorPrimary</item>
   </style>
+
+  <!--
+    Theme for the overlay service's Material Components views. Colors here are the static
+    M3 baseline (purple) fallback; on Android 12+ OverlayTheme wraps this with
+    DynamicColors so every role follows the wallpaper.
+  -->
+  <style name="Theme.Sidebar.Overlay" parent="Theme.Material3.DayNight.NoActionBar">
+    <item name="colorPrimary">@color/m3_sys_primary</item>
+    <item name="colorOnPrimary">@color/m3_sys_on_primary</item>
+    <item name="colorPrimaryContainer">@color/m3_sys_primary_container</item>
+    <item name="colorOnPrimaryContainer">@color/m3_sys_on_primary_container</item>
+    <item name="colorSecondaryContainer">@color/m3_sys_secondary_container</item>
+    <item name="colorOnSecondaryContainer">@color/m3_sys_on_secondary_container</item>
+  </style>
+
   <style name="Theme.App.SplashScreen" parent="Theme.SplashScreen">
     <item name="windowSplashScreenBackground">@color/splashscreen_background</item>
     <item name="windowSplashScreenAnimatedIcon">@drawable/splashscreen_logo</item>

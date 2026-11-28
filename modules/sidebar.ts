@@ -57,7 +57,36 @@ export interface OverlaySettings {
   freeformOnTap: boolean;
 }
 
+/** Material 3 color roles as "#RRGGBB" strings (keys match MD3Colors in react-native-paper). */
+export interface M3Scheme {
+  primary: string; onPrimary: string;
+  primaryContainer: string; onPrimaryContainer: string;
+  secondary: string; onSecondary: string;
+  secondaryContainer: string; onSecondaryContainer: string;
+  tertiary: string; onTertiary: string;
+  tertiaryContainer: string; onTertiaryContainer: string;
+  error: string; onError: string;
+  errorContainer: string; onErrorContainer: string;
+  background: string; onBackground: string;
+  surface: string; onSurface: string;
+  surfaceVariant: string; onSurfaceVariant: string;
+  surfaceContainerLowest: string; surfaceContainerLow: string;
+  surfaceContainer: string; surfaceContainerHigh: string; surfaceContainerHighest: string;
+  inverseSurface: string; inverseOnSurface: string; inversePrimary: string;
+  outline: string; outlineVariant: string;
+}
+
+export interface M3Colors {
+  /** True when roles come from the wallpaper (Material You, Android 12+). */
+  dynamic: boolean;
+  light: M3Scheme;
+  dark: M3Scheme;
+}
+
 export default {
+  getM3Colors(): Promise<M3Colors | null> {
+    return SidebarModule.getM3Colors();
+  },
   getInstalledApps(): Promise<InstalledApp[]> {
     return SidebarModule.getInstalledApps();
   },
